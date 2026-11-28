@@ -412,42 +412,68 @@ export const getTasks = async (req: Request, res: Response) => {
       }).select('_id');
       const otherSuperAdminIds = otherSuperAdmins.map(u => u._id);
 
+      let visibilityCond: any;
+
       if (delegatedAdminOnly) {
-        query.createdBy = { $in: otherSuperAdminIds };
+        visibilityCond = { createdBy: { $in: otherSuperAdminIds } };
       } else if (teamOnly) {
-        query.$or = [
-          { assignedTo: { $in: myStaffIds } },
-          { delegatedTo: { $in: myStaffIds } },
-          { coAssignees: { $in: myStaffIds } },
-          { createdBy: user._id, assignedTo: { $in: myStaffIds } }
-        ];
+        visibilityCond = {
+          $or: [
+            { assignedTo: { $in: myStaffIds } },
+            { delegatedTo: { $in: myStaffIds } },
+            { coAssignees: { $in: myStaffIds } },
+            { createdBy: user._id, assignedTo: { $in: myStaffIds } }
+          ]
+        };
       } else if (isPrimarySuperAdmin) {
         // 10001 can see their own tasks, all tasks made by other super admins, tasks assigned to them or their staff, and review items
-        query.$or = [
-          { createdBy: user._id },
-          { createdBy: { $in: otherSuperAdminIds } },
-          { assignedTo: user._id },
-          { delegatedTo: user._id },
-          { coAssignees: user._id },
-          { assignedTo: { $in: myStaffIds } },
-          { delegatedTo: { $in: myStaffIds } },
-          { coAssignees: { $in: myStaffIds } },
-          { reviewStage: 'super_admin' },
-          { currentReviewer: user._id }
-        ];
+        visibilityCond = {
+          $or: [
+            { createdBy: user._id },
+            { createdBy: { $in: otherSuperAdminIds } },
+            { assignedTo: user._id },
+            { delegatedTo: user._id },
+            { coAssignees: user._id },
+            { assignedTo: { $in: myStaffIds } },
+            { delegatedTo: { $in: myStaffIds } },
+            { coAssignees: { $in: myStaffIds } },
+            { reviewStage: 'super_admin' },
+            { currentReviewer: user._id }
+          ]
+        };
       } else {
         // Super admin sees tasks they created, tasks assigned/delegated to them or their team staff, or submitted for review
-        query.$or = [
-          { createdBy: user._id },
-          { assignedTo: user._id },
-          { delegatedTo: user._id },
-          { coAssignees: user._id },
-          { assignedTo: { $in: myStaffIds } },
-          { delegatedTo: { $in: myStaffIds } },
-          { coAssignees: { $in: myStaffIds } },
-          { reviewStage: 'super_admin' },
-          { currentReviewer: user._id }
-        ];
+        visibilityCond = {
+          $or: [
+            { createdBy: user._id },
+            { assignedTo: user._id },
+            { delegatedTo: user._id },
+            { coAssignees: user._id },
+            { assignedTo: { $in: myStaffIds } },
+            { delegatedTo: { $in: myStaffIds } },
+            { coAssignees: { $in: myStaffIds } },
+            { reviewStage: 'super_admin' },
+            { currentReviewer: user._id }
+          ]
+        };
+      }
+
+      const hasSearch = Boolean(typeof search === 'string' && search.trim());
+      if (hasSearch || taskType === 'subtask') {
+        // Include subtasks whose parent task is visible to this Super Admin under the active scope
+        const visibleParentTasks = await Task.find({
+          isSubtask: { $ne: true },
+          ...visibilityCond
+        }).select('_id').lean();
+        const visibleParentIds = visibleParentTasks.map(t => t._id);
+
+        const superAdminOr = visibilityCond.$or ? [...visibilityCond.$or] : [visibilityCond];
+        if (visibleParentIds.length > 0) {
+          superAdminOr.push({ isSubtask: true, parentTaskId: { $in: visibleParentIds } });
+        }
+        query.$or = superAdminOr;
+      } else {
+        Object.assign(query, visibilityCond);
       }
     }
 
@@ -509,8 +535,12 @@ export const getTasks = async (req: Request, res: Response) => {
     }
 
     // Search
-    if (search) {
-      const searchRegex = new RegExp(search, 'i');
+    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+    if (trimmedSearch) {
+      const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const searchRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
+      const cleanIdTerm = trimmedSearch.startsWith('#') ? trimmedSearch.slice(1).trim() : trimmedSearch;
+      const taskIdRegex = cleanIdTerm ? new RegExp(escapeRegex(cleanIdTerm), 'i') : searchRegex;
       
       // Find users whose name matches the search term
       const matchingUsers = await User.find({ name: searchRegex }).select('_id');
@@ -520,7 +550,7 @@ export const getTasks = async (req: Request, res: Response) => {
         $or: [
           { title: searchRegex }, 
           { description: searchRegex },
-          { taskId: searchRegex }
+          { taskId: taskIdRegex }
         ]
       };
 
@@ -644,6 +674,22 @@ export const getTaskById = async (req: Request, res: Response) => {
         (task.currentReviewer && task.currentReviewer.toString() === user._id.toString())
       ) {
         allowed = true;
+      } else if (task.isSubtask && task.parentTaskId) {
+        const parentId = (task.parentTaskId as any)._id || task.parentTaskId;
+        const parentTask = await Task.findById(parentId).select('createdBy assignedTo delegatedTo coAssignees reviewStage currentReviewer');
+        if (
+          parentTask &&
+          (
+            parentTask.createdBy?.toString() === user._id.toString() ||
+            parentTask.assignedTo?.toString() === user._id.toString() ||
+            parentTask.delegatedTo?.toString() === user._id.toString() ||
+            (Array.isArray(parentTask.coAssignees) && parentTask.coAssignees.some((ca: any) => ca.toString() === user._id.toString())) ||
+            parentTask.reviewStage === 'super_admin' ||
+            parentTask.currentReviewer?.toString() === user._id.toString()
+          )
+        ) {
+          allowed = true;
+        }
       }
     } else if (user.role === 'staff') {
       const inCoAssignees = Array.isArray(task.coAssignees) && task.coAssignees.some(

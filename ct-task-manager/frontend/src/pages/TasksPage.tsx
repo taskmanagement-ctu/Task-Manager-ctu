@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -11,6 +11,14 @@ import { calculateUrgency } from '../utils/taskUrgency';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import { exportTasks } from '../utils/generalExport';
 import './TasksPage.css';
+
+const PRIORITY_FILTER_OPTIONS = [
+  { value: 'All', label: 'Priority: All', dotClass: null },
+  { value: 'RED', label: 'High Priority', dotClass: 'tasks-priority-dot--red' },
+  { value: 'YELLOW', label: 'Medium Priority', dotClass: 'tasks-priority-dot--yellow' },
+  { value: 'GREEN', label: 'Low Priority', dotClass: 'tasks-priority-dot--green' },
+  { value: 'OVERDUE', label: 'Overdue', dotClass: 'tasks-priority-dot--overdue' },
+] as const;
 
 const TasksPage: React.FC = () => {
   const { currentUser: user } = useAuth();
@@ -38,6 +46,28 @@ const TasksPage: React.FC = () => {
   // View & Mobile Filter Controls
   const [forceExpandedAll, setForceExpandedAll] = useState<boolean | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
+  const [isPriorityMenuOpen, setIsPriorityMenuOpen] = useState<boolean>(false);
+  const priorityDropdownRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isPriorityMenuOpen) return;
+    const handleOutsideClick = (e: MouseEvent) => {
+      if (priorityDropdownRef.current && !priorityDropdownRef.current.contains(e.target as Node)) {
+        setIsPriorityMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setIsPriorityMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutsideClick);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideClick);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isPriorityMenuOpen]);
   
   // Departments list for school filter
   const [departments, setDepartments] = useState<any[]>([]);
@@ -460,17 +490,56 @@ const TasksPage: React.FC = () => {
             )}
             
             {/* 1. Color / Priority Filter */}
-            <select 
-              className="tasks-filter-select" 
-              value={priorityFilter} 
-              onChange={e => { setPriorityFilter(e.target.value); setPage(1); }}
-            >
-              <option value="All">Priority: All</option>
-              <option value="RED">🔴 High Priority</option>
-              <option value="YELLOW">🟡 Medium Priority</option>
-              <option value="GREEN">🟢 Low Priority</option>
-              <option value="OVERDUE">⚫ Overdue</option>
-            </select>
+            {(() => {
+              const selectedPriorityOption =
+                PRIORITY_FILTER_OPTIONS.find(opt => opt.value === priorityFilter) || PRIORITY_FILTER_OPTIONS[0];
+              return (
+                <div className="tasks-priority-dropdown" ref={priorityDropdownRef}>
+                  <button
+                    type="button"
+                    className="tasks-filter-select tasks-priority-trigger"
+                    onClick={() => setIsPriorityMenuOpen(prev => !prev)}
+                    aria-haspopup="listbox"
+                    aria-expanded={isPriorityMenuOpen}
+                    aria-label="Filter by priority"
+                  >
+                    {selectedPriorityOption.dotClass && (
+                      <span
+                        className={`tasks-priority-dot ${selectedPriorityOption.dotClass}`}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="tasks-priority-label">{selectedPriorityOption.label}</span>
+                  </button>
+                  {isPriorityMenuOpen && (
+                    <div className="tasks-priority-menu" role="listbox" aria-label="Priority filter options">
+                      {PRIORITY_FILTER_OPTIONS.map(opt => (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          role="option"
+                          aria-selected={priorityFilter === opt.value}
+                          className={`tasks-priority-option ${priorityFilter === opt.value ? 'selected' : ''}`}
+                          onClick={() => {
+                            setPriorityFilter(opt.value);
+                            setPage(1);
+                            setIsPriorityMenuOpen(false);
+                          }}
+                        >
+                          {opt.dotClass && (
+                            <span
+                              className={`tasks-priority-dot ${opt.dotClass}`}
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{opt.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              );
+            })()}
 
             {/* 2. School / Department Filter (Only for Super Admin) */}
             {user?.role === 'super_admin' && (

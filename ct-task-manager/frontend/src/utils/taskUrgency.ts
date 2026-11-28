@@ -117,7 +117,7 @@ export const getUrgencyColor = (urgency: Urgency): string => {
     case 'RED': return '#ef4444'; // Tailwind red-500
     case 'YELLOW': return '#eab308'; // Tailwind yellow-500
     case 'GREEN': return '#22c55e'; // Tailwind green-500
-    case 'OVERDUE': return '#7f1d1d'; // Tailwind red-900
+    case 'OVERDUE': return '#64748B'; // Slate Grey
     default: return '#6b7280'; // gray
   }
 };
@@ -158,9 +158,9 @@ export const getUrgencyCardStyle = (urgency: Urgency): React.CSSProperties => {
       };
     case 'OVERDUE':
       return {
-        backgroundColor: '#fef2f2',
-        borderLeft: '4px solid #991b1b',
-        borderColor: '#fca5a5',
+        backgroundColor: '#f1f5f9',
+        borderColor: '#cbd5e1',
+        borderLeft: '4px solid #64748B',
       };
     default:
       return {
