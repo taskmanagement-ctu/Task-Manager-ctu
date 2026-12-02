@@ -1,20 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { 
-  Users, 
-  UserCheck, 
-  Briefcase, 
-  Building, 
-  Shield, 
   Users as UsersIcon, 
-  ClipboardCheck,
   ClipboardList,
   Clock,
   CheckCircle,
   AlertTriangle,
   Filter,
   ChevronDown,
-  ArrowUp,
   ShieldAlert,
   Layers
 } from 'lucide-react';
@@ -33,24 +26,6 @@ const SuperAdminPage = () => {
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [chatTask, setChatTask] = useState<any | null>(null);
 
-  const [userStats, setUserStats] = useState<{
-    totalUsers: number;
-    activeUsers: number;
-    inactiveUsers: number;
-    superAdmins: number;
-    departmentAdmins: number;
-    staff: number;
-    superAdminList?: any[];
-  }>({
-    totalUsers: 0,
-    activeUsers: 0,
-    inactiveUsers: 0,
-    superAdmins: 0,
-    departmentAdmins: 0,
-    staff: 0,
-    superAdminList: []
-  });
-
   const [taskMetrics, setTaskMetrics] = useState({
     total: 0,
     pending: 0,
@@ -59,7 +34,6 @@ const SuperAdminPage = () => {
   });
 
   const [recentTasks, setRecentTasks] = useState<any[]>([]);
-  const [tasksAwaitingReview, setTasksAwaitingReview] = useState<any[]>([]);
   const [delegatedAdminTasks, setDelegatedAdminTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -84,12 +58,6 @@ const SuperAdminPage = () => {
     const fetchDashboardData = async () => {
       try {
         setLoading(true);
-        // Fetch User Stats
-        const userStatsRes = await api.getUserStats();
-        if (userStatsRes.success) {
-          setUserStats(userStatsRes.data);
-        }
-
         // Fetch Task Metrics (Counts)
         const [totalRes, pendingRes, completedRes] = await Promise.all([
           api.getTasks({ limit: 1 }),
@@ -113,10 +81,6 @@ const SuperAdminPage = () => {
         } catch (e) {
           console.error('Failed to fetch departments:', e);
         }
-
-        // Fetch Tasks Awaiting Review
-        const reviewRes = await api.getTasks({ limit: 5, status: 'submitted_for_review' });
-        setTasksAwaitingReview(reviewRes.data.tasks);
 
         // Fetch Recent Activity (Latest tasks — fetch more so filter has enough to show)
         const recentRes = await api.getTasks({ limit: 50 });
@@ -191,145 +155,11 @@ const SuperAdminPage = () => {
 
   return (
     <div className="sa-dashboard-container">
-      
-      {/* TOP ROW METRICS */}
-      <div className="sa-metrics-row">
-        <div className="sa-metric-card">
-          <div className="sa-metric-header">
-            <span className="sa-metric-title">Total Users</span>
-            <Users className="sa-metric-icon" size={18} />
-          </div>
-          <div className="sa-metric-value">{loading ? '...' : userStats.totalUsers}</div>
-          <div className="sa-metric-trend sa-trend-up">
-            <ArrowUp size={14} /> All registered users
-          </div>
-        </div>
-        
-        <div className="sa-metric-card">
-          <div className="sa-metric-header">
-            <span className="sa-metric-title">Active Users</span>
-            <UserCheck className="sa-metric-icon" size={18} />
-          </div>
-          <div className="sa-metric-value">{loading ? '...' : userStats.activeUsers}</div>
-          <div className="sa-metric-progress-bar">
-            <div className="sa-metric-progress-fill" style={{ width: `${userStats.totalUsers > 0 ? (userStats.activeUsers / userStats.totalUsers) * 100 : 0}%` }}></div>
-          </div>
-        </div>
-
-        <div className="sa-metric-card">
-          <div className="sa-metric-header">
-            <span className="sa-metric-title">Staff</span>
-            <Briefcase className="sa-metric-icon" size={18} />
-          </div>
-          <div className="sa-metric-value">{loading ? '...' : userStats.staff}</div>
-        </div>
-
-        <div className="sa-metric-card">
-          <div className="sa-metric-header">
-            <span className="sa-metric-title">Dept Admins</span>
-            <Building className="sa-metric-icon" size={18} />
-          </div>
-          <div className="sa-metric-value">{loading ? '...' : userStats.departmentAdmins}</div>
-        </div>
-
-        <div 
-          className="sa-metric-card" 
-          style={{ cursor: 'pointer' }} 
-          onClick={() => navigate('/super-admin/users')}
-          title="Manage Super Administrators"
-        >
-          <div className="sa-metric-header">
-            <span className="sa-metric-title">Super Admins</span>
-            <Shield className="sa-metric-icon" size={18} />
-          </div>
-          <div className="sa-metric-value">
-            {loading ? '...' : (currentUser?.universityId === '10001' ? userStats.superAdmins : (userStats.superAdmins > 1 ? 1 : userStats.superAdmins))}
-          </div>
-          <div style={{ color: '#6366f1', fontSize: '0.74rem', marginTop: '0.35rem', fontWeight: 600 }}>
-            {currentUser?.universityId === '10001'
-              ? (userStats.superAdmins > 1 ? `1 Primary • ${userStats.superAdmins - 1} Delegated` : '1 Primary (10001)')
-              : 'Active System Super Admin'}
-          </div>
-        </div>
-      </div>
-
       {/* MIDDLE ROW */}
-      <div className="sa-middle-row" style={{ gridTemplateColumns: '1fr' }}>
-
-        {/* Tasks Awaiting Review */}
-        <div className="sa-review-card">
-          <div className="sa-review-header">
-            <div className="sa-review-title-group" style={{ cursor: 'pointer' }} onClick={() => navigate('/super-admin/review-tasks')} title="Go to Task Reviews">
-              <div className="sa-review-title">
-                <ClipboardCheck className="sa-review-icon" size={20} /> Tasks Awaiting Review
-              </div>
-              <div className="sa-review-desc">High priority tasks requiring admin approval.</div>
-            </div>
-            <div className="sa-review-count" style={{ cursor: 'pointer' }} onClick={() => navigate('/super-admin/review-tasks')} title="View all pending reviews">
-              {loading ? '...' : tasksAwaitingReview.length}
-            </div>
-          </div>
-
-          <div className="sa-review-list">
-            {tasksAwaitingReview.length > 0 ? (
-              tasksAwaitingReview.map(task => {
-                const urgency = calculateUrgency(task);
-                const cardStyle = getUrgencyCardStyle(urgency);
-                const urgencyColor = getUrgencyColor(urgency);
-                const subCount = task.subtasks?.length || task.subtaskCount || 0;
-                const isDeck = !task.isSubtask && subCount > 0;
-                
-                return (
-                <div key={task._id} className={`sa-deck-container ${isDeck ? 'is-deck' : ''}`}>
-                  {isDeck && (
-                    <>
-                      <div className="sa-deck-layer-2" />
-                      <div className="sa-deck-layer-1" />
-                    </>
-                  )}
-                  <div 
-                    className={`sa-review-item ${isDeck ? 'sa-deck-item' : ''}`} 
-                    style={{ backgroundColor: cardStyle.backgroundColor, borderLeft: cardStyle.borderLeft, cursor: 'pointer' }}
-                    onClick={() => handleTaskClick(task)}
-                  >
-                    <div className="sa-review-info">
-                      <div className="sa-review-item-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
-                        {task.isSubtask ? (
-                          <span style={{ fontSize: '0.72rem', background: '#e0e7ff', color: '#3730a3', padding: '1px 6px', borderRadius: '4px', fontWeight: 700 }}>
-                            SUBTASK #{task.taskId}
-                          </span>
-                        ) : task.taskId ? (
-                          <span style={{ color: '#4f46e5', fontWeight: 700 }}>#{task.taskId}</span>
-                        ) : null}
-                        <span>{task.title}</span>
-                        {isDeck && (
-                          <span className="sa-deck-pill" title={`Assembled Card Deck with ${subCount} subtasks stacked backward`}>
-                            <Layers size={11} /> {subCount} Subtasks Deck
-                          </span>
-                        )}
-                      </div>
-                      <div className="sa-review-meta">
-                        <span><UsersIcon size={14} /> Assignee: {task.assignedTo?.name || 'Unassigned'}</span>
-                        <span style={{ color: urgencyColor }}><Clock size={14} /> Deadline: {new Date(task.deadline).toLocaleDateString()}</span>
-                      </div>
-                    </div>
-                    <span className="sa-badge-inprogress" style={{ background: '#e0e7ff', color: '#3730a3' }}>Needs Review</span>
-                  </div>
-                </div>
-              )})
-            ) : (
-              <div style={{ color: '#64748b', fontSize: '0.9rem' }}>No tasks currently awaiting review.</div>
-            )}
-          </div>
-
-          <a href="#" className="sa-view-all-link" onClick={(e) => { e.preventDefault(); navigate('/super-admin/review-tasks'); }}>
-            View all pending reviews &rarr;
-          </a>
-        </div>
-
-        {/* Delegated Super Admins' Tasks Oversight Card (Visible to Primary Super Admin 10001) */}
-        {currentUser?.universityId === '10001' && (
-          <div className="sa-review-card" style={{ marginTop: '1.25rem', borderTop: '3px solid #7c3aed' }}>
+      {currentUser?.universityId === '10001' && (
+        <div className="sa-middle-row" style={{ gridTemplateColumns: '1fr' }}>
+          {/* Delegated Super Admins' Tasks Oversight Card (Visible to Primary Super Admin 10001) */}
+          <div className="sa-review-card" style={{ borderTop: '3px solid #7c3aed' }}>
             <div className="sa-review-header">
               <div className="sa-review-title-group">
                 <div className="sa-review-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#4c1d95' }}>
@@ -422,8 +252,8 @@ const SuperAdminPage = () => {
               View all tasks by other Super Admins &rarr;
             </a>
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* BOTTOM ROW */}
       <div className="sa-bottom-row">
@@ -625,8 +455,7 @@ const SuperAdminPage = () => {
           }}
           onRefresh={() => {
             // Re-fetch data on refresh
-            api.getTasks({ limit: 5, status: 'submitted_for_review' }).then(res => setTasksAwaitingReview(res.data.tasks));
-            api.getTasks({ limit: 5 }).then(res => setRecentTasks(res.data.tasks));
+            api.getTasks({ limit: 50 }).then(res => setRecentTasks(res.data.tasks));
             api.getTasks({ limit: 1, status: 'pending' }).then(res => setTaskMetrics(prev => ({ ...prev, pending: res.data.pagination.total })));
             api.getTasks({ limit: 1, status: 'completed' }).then(res => setTaskMetrics(prev => ({ ...prev, completed: res.data.pagination.total })));
           }}

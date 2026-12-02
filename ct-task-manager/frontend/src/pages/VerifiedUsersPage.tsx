@@ -9,6 +9,7 @@ import {
 } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import AccessRequestsTab from '../components/AccessRequestsTab';
+import PageSelector from '../components/PageSelector';
 import { 
   Plus, 
   Trash2, 
@@ -174,7 +175,7 @@ const VerifiedUsersPage = () => {
         if (selectedUsers.length === selectedIds.length) {
           exportData = selectedUsers;
         } else {
-          const deptParam = departmentFilter !== 'All' ? departmentFilter : undefined;
+           const deptParam = departmentFilter !== 'All' ? departmentFilter : undefined;
           const fullRes = await api.getVerifiedUsers({
             export: true,
             limit: 10000,
@@ -1350,27 +1351,13 @@ const VerifiedUsersPage = () => {
             </div>
 
             {/* Pagination */}
-            {pagination.totalPages > 1 && (
-              <div className="vu-pagination">
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={pagination.page <= 1}
-                  onClick={() => goToPage(pagination.page - 1)}
-                >
-                  ← Previous
-                </button>
-                <span className="vu-pagination-info">
-                  Page {pagination.page} of {pagination.totalPages} ({pagination.total} total)
-                </span>
-                <button
-                  className="btn btn-secondary btn-sm"
-                  disabled={pagination.page >= pagination.totalPages}
-                  onClick={() => goToPage(pagination.page + 1)}
-                >
-                  Next →
-                </button>
-              </div>
-            )}
+            <PageSelector
+              currentPage={pagination.page}
+              totalPages={pagination.totalPages}
+              totalItems={pagination.total}
+              onPageChange={(selectedPage) => goToPage(selectedPage)}
+              className="vu-pagination"
+            />
           </>
         )}
       </div>

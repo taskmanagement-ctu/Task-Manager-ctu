@@ -21,6 +21,7 @@ import {
   Loader2,
   RefreshCw,
 } from 'lucide-react';
+import PageSelector from './PageSelector';
 import './AccessRequestsTab.css';
 
 interface AccessRequestsTabProps {
@@ -465,22 +466,13 @@ const AccessRequestsTab: React.FC<AccessRequestsTabProps> = ({
             <span className="art-pagination-text">
               Showing page <strong>{pagination.page}</strong> of <strong>{pagination.totalPages}</strong> ({pagination.total} total)
             </span>
-            <div className="art-pagination-btns">
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => fetchRequests(pagination.page - 1)}
-                disabled={pagination.page <= 1 || loading}
-              >
-                Previous
-              </button>
-              <button
-                className="btn btn-secondary btn-sm"
-                onClick={() => fetchRequests(pagination.page + 1)}
-                disabled={pagination.page >= pagination.totalPages || loading}
-              >
-                Next
-              </button>
-            </div>
+            <PageSelector
+              currentPage={pagination.page}
+              totalPages={pagination.totalPages}
+              disabled={loading}
+              onPageChange={(selectedPage) => fetchRequests(selectedPage)}
+              compact
+            />
           </div>
         )}
       </div>

@@ -18,6 +18,7 @@ import {
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import TaskModal from '../components/TaskModal';
+import PageSelector from '../components/PageSelector';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import './DeadlineRequestsPage.css';
 
@@ -581,29 +582,13 @@ const DeadlineRequestsPage: React.FC = () => {
       </div>
 
       {/* Pagination Controls */}
-      {totalPages > 1 && (
-        <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: '0.75rem', marginTop: '0.75rem' }}>
-          <button
-            type="button"
-            className="dr-btn dr-btn-secondary"
-            disabled={page <= 1 || loading}
-            onClick={() => setPage(p => Math.max(1, p - 1))}
-          >
-            Previous
-          </button>
-          <span style={{ fontSize: '0.82rem', color: '#64748b', fontWeight: 600 }}>
-            Page {page} of {totalPages}
-          </span>
-          <button
-            type="button"
-            className="dr-btn dr-btn-secondary"
-            disabled={page >= totalPages || loading}
-            onClick={() => setPage(p => Math.min(totalPages, p + 1))}
-          >
-            Next
-          </button>
-        </div>
-      )}
+      <PageSelector
+        currentPage={page}
+        totalPages={totalPages}
+        disabled={loading}
+        onPageChange={(selectedPage) => setPage(selectedPage)}
+        style={{ marginTop: '0.75rem' }}
+      />
 
       {/* ─── Review Modal Dialog ─── */}
       {reviewTaskTarget && (

@@ -1,0 +1,58 @@
+.page-selector-bar {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  margin-top: 1.5rem;
+  padding: 0.5rem 0;
+}
+
+.page-selector-bar.compact {
+  margin-top: 0;
+  padding: 0;
+  justify-content: flex-end;
+}
+
+.page-selector-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #475569;
+  user-select: none;
+}
+
+.page-selector-select {
+  appearance: auto;
+  min-width: 72px;
+  padding: 0.42rem 0.65rem;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #0f172a;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.page-selector-select:hover:not(:disabled) {
+  border-color: #6366f1;
+}
+
+.page-selector-select:focus {
+  outline: none;
+  border-color: #4f46e5;
+  box-shadow: 0 0 0 3px rgba(79, 70, 229, 0.14);
+}
+
+.page-selector-select:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+  background-color: #f8fafc;
+}
+
+.page-selector-meta {
+  font-size: 0.85rem;
+  color: #64748b;
+  font-weight: 500;
+}

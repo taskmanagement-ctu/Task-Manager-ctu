@@ -82,17 +82,8 @@ const NaacDashboardPage: React.FC = () => {
   // Chart label display mode: 'short' (Super Admin Short Code), 'full' (Full Department Name)
   const [chartLabelMode, setChartLabelMode] = useState<'short' | 'full'>('short');
 
-  // Chart department filter & direct navigation ref
+  // Chart department filter
   const [selectedChartDept, setSelectedChartDept] = useState<string>('all');
-  const chartSectionRef = useRef<HTMLDivElement>(null);
-
-  const handleSelectDeptAndJumpToChart = (deptValue: string) => {
-    handleTabChange('progression');
-    setSelectedChartDept(deptValue);
-    setTimeout(() => {
-      chartSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }, 60);
-  };
 
   const getFilteredChartData = () => {
     if (selectedChartDept === 'active') {
@@ -224,31 +215,6 @@ const NaacDashboardPage: React.FC = () => {
             <p>Comprehensive university-wide performance, department rankings & ratings.</p>
           </div>
           <div className="naac-header-actions">
-            {/* Direct dropdown that goes directly to chart */}
-            <div className="naac-header-jump-dropdown-wrapper">
-              <div className="naac-jump-control" title="Select department and go directly to chart">
-                <BarChart3 size={15} className="naac-jump-icon" />
-                <select 
-                  className="naac-header-chart-select"
-                  value={selectedChartDept}
-                  onChange={(e) => handleSelectDeptAndJumpToChart(e.target.value)}
-                >
-                  <option value="" disabled>Go directly to Chart...</option>
-                  <option value="all">📊 View All Departments in Chart</option>
-                  <option value="active">🔥 View Active Departments ({activeDeptsCount})</option>
-                  <option value="top10">🏆 View Top 10 Departments</option>
-                  <optgroup label="Directly Go to Department:">
-                    {data.map(d => (
-                      <option key={d.department} value={d.department}>
-                        {d.department} {d.code ? `(${d.code})` : ''} - ${d.totalTasksGiven} tasks
-                      </option>
-                    ))}
-                  </optgroup>
-                </select>
-                <ChevronDown size={14} className="naac-jump-chevron" />
-              </div>
-            </div>
-
             <div className="naac-export-dropdown-wrapper" ref={exportMenuRef}>
               <button 
                 className="naac-unified-export-btn"
@@ -546,7 +512,7 @@ const NaacDashboardPage: React.FC = () => {
 
         {/* Section 2: Task Progression & Completion Rate (Horizontal Bar Chart) */}
         {activeTab === 'progression' && (
-          <div className="naac-section-card naac-tab-pane" ref={chartSectionRef} id="naac-chart-section">
+          <div className="naac-section-card naac-tab-pane" id="naac-chart-section">
           <div className="section-header-flex" style={{ flexWrap: 'wrap', gap: '1rem', alignItems: 'center' }}>
             <div>
               <h3 className="section-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>

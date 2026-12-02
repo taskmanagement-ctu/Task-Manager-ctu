@@ -8,8 +8,6 @@ import {
   Mail, 
   Phone,
   Building2,
-  ChevronLeft, 
-  ChevronRight,
   ShieldAlert,
   ShieldCheck,
   Crown,
@@ -31,6 +29,7 @@ import {
   Shield
 } from 'lucide-react';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
+import PageSelector from '../components/PageSelector';
 import { exportUsers } from '../utils/generalExport';
 import './UserManagementPage.css';
 
@@ -1034,14 +1033,12 @@ const UserManagementPage: React.FC = () => {
           <div className="um-pagination-text">
             Showing {users.length > 0 ? (page - 1) * 10 + 1 : 0}-{Math.min(page * 10, totalUsers)} of {totalUsers} users
           </div>
-          <div className="um-pagination-controls">
-            <button className="btn-paginate" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-              <ChevronLeft size={16} />
-            </button>
-            <button className="btn-paginate" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-              <ChevronRight size={16} />
-            </button>
-          </div>
+          <PageSelector
+            currentPage={page}
+            totalPages={totalPages}
+            onPageChange={(selectedPage) => setPage(selectedPage)}
+            compact
+          />
         </div>
       </div>
 
@@ -1227,19 +1224,12 @@ const UserManagementPage: React.FC = () => {
         )}
         
         {/* Mobile Pagination */}
-        {totalPages > 1 && (
-          <div className="um-pagination-controls" style={{ justifyContent: 'center', marginTop: '1rem' }}>
-            <button className="btn-paginate" disabled={page === 1} onClick={() => setPage(p => p - 1)}>
-              <ChevronLeft size={16} /> Prev
-            </button>
-            <span style={{ display: 'flex', alignItems: 'center', fontSize: '0.875rem', color: '#6b7280' }}>
-              {page} / {totalPages}
-            </span>
-            <button className="btn-paginate" disabled={page === totalPages} onClick={() => setPage(p => p + 1)}>
-              Next <ChevronRight size={16} />
-            </button>
-          </div>
-        )}
+        <PageSelector
+          currentPage={page}
+          totalPages={totalPages}
+          onPageChange={(selectedPage) => setPage(selectedPage)}
+          style={{ marginTop: '1rem' }}
+        />
       </div>
 
       {/* Status Change Modal (Deactivate / Activate) */}

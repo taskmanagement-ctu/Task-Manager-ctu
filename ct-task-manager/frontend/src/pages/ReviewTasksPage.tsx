@@ -23,6 +23,7 @@ import {
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import TaskModal from '../components/TaskModal';
+import PageSelector from '../components/PageSelector';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import './ReviewTasksPage.css';
 
@@ -831,37 +832,15 @@ const ReviewTasksPage: React.FC = () => {
       </div>
 
       {/* Pagination Bar */}
-      {totalPages > 1 && (
-        <div className="rt-pagination">
-          <button 
-            type="button" 
-            className="rt-page-btn"
-            disabled={page <= 1}
-            onClick={() => {
-              const prev = Math.max(1, page - 1);
-              setPage(prev);
-              fetchTasks(activeTab, search, departmentFilter, prev);
-            }}
-          >
-            Previous
-          </button>
-          <span className="rt-page-info">
-            Page {page} of {totalPages}
-          </span>
-          <button 
-            type="button" 
-            className="rt-page-btn"
-            disabled={page >= totalPages}
-            onClick={() => {
-              const next = Math.min(totalPages, page + 1);
-              setPage(next);
-              fetchTasks(activeTab, search, departmentFilter, next);
-            }}
-          >
-            Next
-          </button>
-        </div>
-      )}
+      <PageSelector
+        currentPage={page}
+        totalPages={totalPages}
+        onPageChange={(selectedPage) => {
+          setPage(selectedPage);
+          fetchTasks(activeTab, search, departmentFilter, selectedPage);
+        }}
+        className="rt-pagination"
+      />
 
       {/* Quick Approval Modal Dialog */}
       {approvingTask && (

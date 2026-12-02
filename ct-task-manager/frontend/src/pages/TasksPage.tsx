@@ -9,6 +9,7 @@ import TaskChatDrawer from '../components/TaskChatDrawer';
 import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2 } from 'lucide-react';
 import { calculateUrgency } from '../utils/taskUrgency';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
+import PageSelector from '../components/PageSelector';
 import { exportTasks } from '../utils/generalExport';
 import './TasksPage.css';
 
@@ -643,27 +644,12 @@ const TasksPage: React.FC = () => {
               ))}
             </div>
 
-            {totalPages > 1 && (
-              <div style={{ display: 'flex', justifyContent: 'center', gap: '1rem', marginTop: '2.5rem' }}>
-                <button 
-                  className="btn btn-secondary" 
-                  disabled={page === 1}
-                  onClick={() => setPage(p => p - 1)}
-                >
-                  Previous
-                </button>
-                <span style={{ display: 'flex', alignItems: 'center' }}>
-                  Page {page} of {totalPages}
-                </span>
-                <button 
-                  className="btn btn-secondary" 
-                  disabled={page === totalPages}
-                  onClick={() => setPage(p => p + 1)}
-                >
-                  Next
-                </button>
-              </div>
-            )}
+            <PageSelector
+              currentPage={page}
+              totalPages={totalPages}
+              onPageChange={(selectedPage) => setPage(selectedPage)}
+              style={{ marginTop: '2.5rem' }}
+            />
           </>
         )}
       </div>

@@ -18,6 +18,7 @@ import {
   Send,
   UserCheck
 } from 'lucide-react';
+import PageSelector from '../components/PageSelector';
 import './NotificationsPage.css';
 
 interface Notification {
@@ -289,27 +290,12 @@ const NotificationsPage: React.FC = () => {
             ))}
 
             {/* Pagination */}
-            {totalPages > 1 && (
-              <div className="notif-pagination">
-                <button
-                  className="notif-page-btn"
-                  disabled={page <= 1}
-                  onClick={() => setPage(p => Math.max(1, p - 1))}
-                >
-                  ← Previous
-                </button>
-                <span className="notif-page-info">
-                  Page {page} of {totalPages}
-                </span>
-                <button
-                  className="notif-page-btn"
-                  disabled={page >= totalPages}
-                  onClick={() => setPage(p => p + 1)}
-                >
-                  Next →
-                </button>
-              </div>
-            )}
+            <PageSelector
+              currentPage={page}
+              totalPages={totalPages}
+              onPageChange={(selectedPage) => setPage(selectedPage)}
+              className="notif-pagination"
+            />
           </>
         )}
       </div>
