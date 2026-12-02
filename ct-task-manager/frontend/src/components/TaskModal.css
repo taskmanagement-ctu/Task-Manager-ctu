@@ -1985,7 +1985,8 @@
 }
 
 /* ─── Centered Modal Dialogs & Blurred Overlay ─────────────────── */
-.tm-subtask-modal-overlay {
+.tm-subtask-modal-overlay,
+.tm-dialog-overlay {
   position: fixed !important;
   top: 0 !important;
   left: 0 !important;

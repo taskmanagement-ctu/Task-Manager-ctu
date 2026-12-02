@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ctu-taskdesk-pwa-v5';
+const CACHE_NAME = 'ctu-taskdesk-pwa-v6';
 const STATIC_ASSETS = [
   '/',
   '/index.html',
@@ -59,7 +59,7 @@ self.addEventListener('fetch', (event) => {
   // Network-first with offline fallback for HTML navigation requests (SPA)
   if (event.request.mode === 'navigate') {
     event.respondWith(
-      fetch(event.request).catch(async () => {
+      fetch(event.request, { cache: 'no-store' }).catch(async () => {
         const cached = await caches.match('/index.html');
         return cached || new Response('Offline', { status: 503, statusText: 'Offline' });
       })

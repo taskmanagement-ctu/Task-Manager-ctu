@@ -358,17 +358,28 @@ const TaskModal: React.FC<TaskModalProps> = ({
       files.forEach(f => formData.append('attachments', f));
       const res = await api.uploadTaskAttachments(task._id, formData);
       if (res.success) {
+        const updatedAttachments = res.data?.task?.completionAttachments;
         // Smart Auto-Transition: If task was pending, automatically mark in_progress upon work upload
         if (canPerformStaffActions && task.status === 'pending') {
           try {
             await api.updateTaskStatus(task._id, 'in_progress');
-            setTask((prev: any) => ({ ...prev, status: 'in_progress' }));
+            setTask((prev: any) => ({
+              ...prev,
+              status: 'in_progress',
+              completionAttachments: updatedAttachments ?? prev.completionAttachments
+            }));
             setWorkFileSuccess(`${files.length} file${files.length > 1 ? 's' : ''} uploaded! Task automatically marked In Progress.`);
           } catch (statusErr) {
             console.error('Auto status transition failed', statusErr);
+            if (updatedAttachments) {
+              setTask((prev: any) => ({ ...prev, completionAttachments: updatedAttachments }));
+            }
             setWorkFileSuccess(`${files.length} file${files.length > 1 ? 's' : ''} sent successfully!`);
           }
         } else {
+          if (updatedAttachments) {
+            setTask((prev: any) => ({ ...prev, completionAttachments: updatedAttachments }));
+          }
           setWorkFileSuccess(`${files.length} file${files.length > 1 ? 's' : ''} sent successfully!`);
         }
         refreshTaskData();
@@ -1201,7 +1212,8 @@ const TaskModal: React.FC<TaskModalProps> = ({
       setError('');
 
       if (task.requiredCompletionExtensions && task.requiredCompletionExtensions.length > 0) {
-        if (reviewFiles.length === 0) {
+        const existingAttachmentsCount = task.completionAttachments?.length || 0;
+        if (reviewFiles.length === 0 && existingAttachmentsCount === 0) {
           setFileError(`Please upload required documents. Formats allowed: ${task.requiredCompletionExtensions.join(', ')}`);
           setLoading(false);
           return;
@@ -1243,6 +1255,15 @@ const TaskModal: React.FC<TaskModalProps> = ({
       alert(`Error: ${err.message}`);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleSubmitTaskClick = () => {
+    // Submit directly when deliverables are already uploaded; only prompt if none are attached yet
+    if (task.completionAttachments && task.completionAttachments.length > 0) {
+      handleSubmitReview();
+    } else {
+      setIsSubmittingReview(true);
     }
   };
 
@@ -1943,37 +1964,16 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   )}
                 </div>
 
-                {/* Upload File button */}
+                {/* Hidden file input for deliverable uploads */}
                 {canManageDeliverables && (
-                  <div className="tm-deliv-header-actions">
-                    <input 
-                      type="file" 
-                      multiple 
-                      ref={workFileInputRef} 
-                      style={{ display: 'none' }} 
-                      accept="*/*"
-                      onChange={handleWorkFileUpload} 
-                    />
-                    <button
-                      type="button"
-                      className="tm-upload-file-btn tm-btn-compact"
-                      onClick={() => workFileInputRef.current?.click()}
-                      disabled={isUploadingWorkFile || loading}
-                      title="Upload files in any format (max 5 MB each)"
-                    >
-                      {isUploadingWorkFile ? (
-                        <>
-                          <Loader2 size={12} className="tm-spin" />
-                          <span>Uploading...</span>
-                        </>
-                      ) : (
-                        <>
-                          <FolderUp size={12} />
-                          <span>Attach File</span>
-                        </>
-                      )}
-                    </button>
-                  </div>
+                  <input 
+                    type="file" 
+                    multiple 
+                    ref={workFileInputRef} 
+                    style={{ display: 'none' }} 
+                    accept="*/*"
+                    onChange={handleWorkFileUpload} 
+                  />
                 )}
               </div>
 
@@ -2016,8 +2016,17 @@ const TaskModal: React.FC<TaskModalProps> = ({
                         onClick={() => workFileInputRef.current?.click()}
                         disabled={isUploadingWorkFile || loading}
                       >
-                        <Plus size={12} />
-                        <span>Add another file</span>
+                        {isUploadingWorkFile ? (
+                          <>
+                            <Loader2 size={12} className="tm-spin" />
+                            <span>Uploading...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Plus size={12} />
+                            <span>Add another file</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   )}
@@ -2026,10 +2035,10 @@ const TaskModal: React.FC<TaskModalProps> = ({
                 canManageDeliverables ? (
                   <div 
                     className="tm-deliv-compact-dropzone"
-                    onClick={() => workFileInputRef.current?.click()}
+                    onClick={() => !isUploadingWorkFile && workFileInputRef.current?.click()}
                     role="button"
                     tabIndex={0}
-                    onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') workFileInputRef.current?.click(); }}
+                    onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !isUploadingWorkFile) workFileInputRef.current?.click(); }}
                     title="Click here to upload files (max 5 MB each)"
                   >
                     <div className="tm-compact-dropzone-left">
@@ -2042,8 +2051,17 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       </div>
                     </div>
                     <span className="tm-compact-browse-btn">
-                      <Plus size={11} />
-                      <span>Browse Files</span>
+                      {isUploadingWorkFile ? (
+                        <>
+                          <Loader2 size={11} className="tm-spin" />
+                          <span>Uploading...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Plus size={11} />
+                          <span>Attach Files</span>
+                        </>
+                      )}
                     </span>
                   </div>
                 ) : (
@@ -2106,17 +2124,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       <span className="tm-comments-count-pill">{taskComments.length}</span>
                     )}
                   </div>
-                  {taskComments && taskComments.length > 2 && (
-                    <button
-                      type="button"
-                      className="tm-comments-open-drawer-btn"
-                      onClick={() => onOpenChat && onOpenChat(task)}
-                      title="Open full conversation thread"
-                    >
-                      <span>Open Full Discussion</span>
-                      <ExternalLink size={10} />
-                    </button>
-                  )}
                 </div>
 
                 {/* Recent comments list */}
@@ -2956,7 +2963,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       {task.status === 'in_progress' && (
                         <button 
                           className="btn btn-success tm-btn-submit-task" 
-                          onClick={() => setIsSubmittingReview(true)} 
+                          onClick={handleSubmitTaskClick} 
                           disabled={loading}
                         >
                           <CheckCircle2 size={16} />
@@ -2966,7 +2973,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       {task.status === 'completed' && (
                         <button 
                           className="btn btn-success tm-btn-submit-task" 
-                          onClick={() => setIsSubmittingReview(true)} 
+                          onClick={handleSubmitTaskClick} 
                           disabled={loading}
                         >
                           <CheckCircle2 size={16} />
@@ -3362,7 +3369,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
       {/* Submit Task for Review Confirmation Dialog Modal */}
       {isSubmittingReview && (
-        <div className="tm-dialog-overlay" onClick={() => { setIsSubmittingReview(false); setReviewFiles([]); setFileError(''); }}>
+        <div className="tm-subtask-modal-overlay" onClick={() => { setIsSubmittingReview(false); setReviewFiles([]); setFileError(''); }}>
           <div className="tm-dialog-card" style={{ maxWidth: '540px', width: '100%' }} onClick={(e) => e.stopPropagation()}>
             <div className="tm-dialog-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
@@ -3511,7 +3518,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
       {/* Confirm Withdraw Review Submission Modal */}
       {isConfirmWithdrawOpen && (
-        <div className="tm-dialog-overlay" onClick={() => { if (!isWithdrawingReview) { setIsConfirmWithdrawOpen(false); setWithdrawError(''); } }}>
+        <div className="tm-subtask-modal-overlay" onClick={() => { if (!isWithdrawingReview) { setIsConfirmWithdrawOpen(false); setWithdrawError(''); } }}>
           <div className="tm-dialog-card" style={{ maxWidth: '480px', width: '100%' }} onClick={(e) => e.stopPropagation()}>
             <div className="tm-dialog-header">
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>

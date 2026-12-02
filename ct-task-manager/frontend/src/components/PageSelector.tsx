@@ -1,4 +1,4 @@
-import React, { useId } from 'react';
+import React, { useEffect, useId, useState } from 'react';
 import './PageSelector.css';
 
 interface PageSelectorProps {
@@ -13,7 +13,8 @@ interface PageSelectorProps {
 }
 
 /**
- * Dropdown-based bottom page navigation ("select and go").
+ * Input-based bottom page navigation: enter a page number and go directly.
+ * Values above totalPages clamp to the last page.
  */
 const PageSelector: React.FC<PageSelectorProps> = ({
   currentPage,
@@ -25,44 +26,85 @@ const PageSelector: React.FC<PageSelectorProps> = ({
   className = '',
   style,
 }) => {
-  const selectId = useId();
+  const inputId = useId();
+  const [inputValue, setInputValue] = useState<string>(String(currentPage));
+
+  useEffect(() => {
+    setInputValue(String(currentPage));
+  }, [currentPage]);
 
   if (totalPages <= 1) return null;
 
-  const pages = Array.from({ length: totalPages }, (_, i) => i + 1);
+  const commitPage = () => {
+    const trimmed = inputValue.trim();
+    if (!trimmed) {
+      setInputValue(String(currentPage));
+      return;
+    }
+
+    const parsed = parseInt(trimmed, 10);
+    if (Number.isNaN(parsed)) {
+      setInputValue(String(currentPage));
+      return;
+    }
+
+    // Clamp to [1, totalPages] so numbers greater than the last page open the last page
+    const targetPage = Math.min(totalPages, Math.max(1, parsed));
+    setInputValue(String(targetPage));
+
+    if (targetPage !== currentPage) {
+      onPageChange(targetPage);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!disabled) {
+      commitPage();
+    }
+  };
 
   return (
-    <div
+    <form
+      onSubmit={handleSubmit}
       className={`page-selector-bar ${compact ? 'compact' : ''} ${className}`.trim()}
       style={style}
     >
-      <label className="page-selector-label" htmlFor={selectId}>
+      <label className="page-selector-label" htmlFor={inputId}>
         Go to page
       </label>
-      <select
-        id={selectId}
-        aria-label="Select page"
-        className="page-selector-select"
-        value={currentPage}
+      <input
+        id={inputId}
+        type="text"
+        inputMode="numeric"
+        aria-label="Page number"
+        className="page-selector-input"
+        value={inputValue}
         disabled={disabled}
+        onFocus={(e) => e.target.select()}
         onChange={(e) => {
-          const selected = Number(e.target.value);
-          if (!Number.isNaN(selected) && selected >= 1 && selected <= totalPages) {
-            onPageChange(selected);
+          const digitsOnly = e.target.value.replace(/\D/g, '');
+          setInputValue(digitsOnly);
+        }}
+        onBlur={() => {
+          if (!disabled) {
+            commitPage();
           }
         }}
-      >
-        {pages.map((p) => (
-          <option key={p} value={p}>
-            Page {p}
-          </option>
-        ))}
-      </select>
+      />
       <span className="page-selector-meta">
         of {totalPages}
         {typeof totalItems === 'number' ? ` (${totalItems} total)` : ''}
       </span>
-    </div>
+      <button
+        type="submit"
+        className="page-selector-go-btn"
+        disabled={disabled}
+        onMouseDown={(e) => e.preventDefault()}
+      >
+        Go
+      </button>
+    </form>
   );
 };
 

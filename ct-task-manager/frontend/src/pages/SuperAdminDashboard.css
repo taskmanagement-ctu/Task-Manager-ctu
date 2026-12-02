@@ -435,6 +435,18 @@
   color: #7f1d1d;
 }
 
+.sa-tm-card.overdue {
+  background-color: #708090;
+}
+.sa-tm-card.overdue .sa-tm-value,
+.sa-tm-card.overdue .sa-tm-title {
+  color: #ffffff;
+}
+.sa-tm-card.overdue .sa-tm-icon {
+  background-color: rgba(255, 255, 255, 0.18);
+  color: #ffffff;
+}
+
 .sa-tm-card.success .sa-tm-icon {
   background-color: #d1fae5;
   color: #047857;

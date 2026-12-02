@@ -423,22 +423,6 @@ const ReviewTasksPage: React.FC = () => {
             Review work submissions, inspect deliverables, rate performance, and approve or request revisions for assigned tasks.
           </p>
         </div>
-
-        <div className="rt-header-actions">
-          <button 
-            type="button" 
-            className="rt-refresh-btn"
-            onClick={() => {
-              fetchCounts();
-              fetchTasks(activeTab, search, departmentFilter, page);
-            }}
-            disabled={loading}
-            title="Refresh review list"
-          >
-            <RotateCcw size={14} className={loading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
-          </button>
-        </div>
       </div>
 
       {/* Success Notification Banner */}

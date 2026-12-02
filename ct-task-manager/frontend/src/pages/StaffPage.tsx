@@ -126,9 +126,9 @@ const StaffPage: React.FC = () => {
             <div className="staff-widget-sub">Awaiting action</div>
           </div>
 
-          <div className="staff-widget overdue">
+          <div className={`staff-widget ${overdueTasks.length >= 1 ? 'overdue' : ''}`}>
             <div className="staff-widget-header">
-              <div className="staff-widget-title" style={{ color: '#b91c1c' }}>Overdue</div>
+              <div className="staff-widget-title">Overdue</div>
               <AlertTriangle className="staff-widget-icon" size={18} />
             </div>
             <div className="staff-widget-value">{overdueTasks.length}</div>

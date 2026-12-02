@@ -284,7 +284,7 @@ const SuperAdminPage = () => {
             <div className="sa-tm-icon"><CheckCircle size={20} /></div>
           </div>
 
-          <div className="sa-tm-card danger">
+          <div className={`sa-tm-card ${taskMetrics.overdue >= 1 ? 'overdue' : ''}`}>
             <div className="sa-tm-info">
               <span className="sa-tm-title">Overdue</span>
               <span className="sa-tm-value">{loading ? '...' : taskMetrics.overdue}</span>

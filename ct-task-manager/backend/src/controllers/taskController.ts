@@ -579,20 +579,105 @@ export const getTasks = async (req: Request, res: Response) => {
     else if (sortBy === 'title_asc') sortObj = { title: 1 };
     else if (sortBy === 'title_desc') sortObj = { title: -1 };
 
-    const tasks = await Task.find(query)
-      .populate('createdBy', 'name role universityId email department')
-      .populate('assignedTo', 'name role department universityId email')
-      .populate('delegatedTo', 'name role department universityId email')
-      .populate('coAssignees', 'name role department universityId email')
-      .populate('ratedBy', 'name role universityId')
-      .populate('ratedUser', 'name role department universityId')
-      .populate('parentTaskId', 'taskId title')
-      .populate('extensionRequest.requestedBy', 'name role department universityId email')
-      .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
-      .populate('extensionRequest.decidedBy', 'name role department universityId email')
-      .sort(sortObj)
-      .skip((page - 1) * limit)
-      .limit(limit);
+    const completedSortObj: any =
+      !sortBy || sortBy === 'createdAt_desc'
+        ? { completedAt: -1, updatedAt: -1, createdAt: -1 }
+        : sortObj;
+
+    const populateTaskQuery = (taskQuery: any) =>
+      taskQuery
+        .populate('createdBy', 'name role universityId email department')
+        .populate('assignedTo', 'name role department universityId email')
+        .populate('delegatedTo', 'name role department universityId email')
+        .populate('coAssignees', 'name role department universityId email')
+        .populate('ratedBy', 'name role universityId')
+        .populate('ratedUser', 'name role department universityId')
+        .populate('parentTaskId', 'taskId title')
+        .populate('extensionRequest.requestedBy', 'name role department universityId email')
+        .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
+        .populate('extensionRequest.decidedBy', 'name role department universityId email');
+
+    const COMPLETED_STATUSES = ['completed', 'approved'];
+
+    // Fetch tasks globally ordered with all incomplete tasks first and all completed tasks on the last page(s)
+    const fetchBucketedTasks = async (baseQuery: any, skipCount: number, takeCount: number) => {
+      if (takeCount <= 0) return [];
+      if (query.status) {
+        const activeSort = COMPLETED_STATUSES.includes(query.status) ? completedSortObj : sortObj;
+        return populateTaskQuery(
+          Task.find(baseQuery).sort(activeSort).skip(skipCount).limit(takeCount)
+        );
+      }
+
+      const incompleteQuery = { $and: [baseQuery, { status: { $nin: COMPLETED_STATUSES } }] };
+      const completedQuery = { $and: [baseQuery, { status: { $in: COMPLETED_STATUSES } }] };
+
+      const incompleteCount = await Task.countDocuments(incompleteQuery);
+
+      if (skipCount >= incompleteCount) {
+        return populateTaskQuery(
+          Task.find(completedQuery)
+            .sort(completedSortObj)
+            .skip(skipCount - incompleteCount)
+            .limit(takeCount)
+        );
+      }
+
+      const incompleteSlice = await populateTaskQuery(
+        Task.find(incompleteQuery)
+          .sort(sortObj)
+          .skip(skipCount)
+          .limit(Math.min(takeCount, incompleteCount - skipCount))
+      );
+
+      const remaining = takeCount - incompleteSlice.length;
+      if (remaining <= 0) {
+        return incompleteSlice;
+      }
+
+      const completedSlice = await populateTaskQuery(
+        Task.find(completedQuery)
+          .sort(completedSortObj)
+          .skip(0)
+          .limit(remaining)
+      );
+
+      return [...incompleteSlice, ...completedSlice];
+    };
+
+    const cleanSearchId = trimmedSearch.startsWith('#') ? trimmedSearch.slice(1).trim() : trimmedSearch;
+    const isNumericSearch = /^\d+$/.test(cleanSearchId);
+    const offset = (page - 1) * limit;
+
+    let tasks: any[] = [];
+    if (isNumericSearch) {
+      const candidateIds = Array.from(
+        new Set([cleanSearchId, cleanSearchId.padStart(5, '0')])
+      );
+      const exactIdQuery = { $and: [query, { taskId: { $in: candidateIds } }] };
+      const exactIdMatches = await populateTaskQuery(
+        Task.find(exactIdQuery).sort(sortObj)
+      );
+
+      if (exactIdMatches.length > 0) {
+        const exactSlice = exactIdMatches.slice(offset, offset + limit);
+        const remainingNeeded = limit - exactSlice.length;
+
+        if (remainingNeeded > 0) {
+          const exactObjectIds = exactIdMatches.map((t: any) => t._id);
+          const restQuery = { $and: [query, { _id: { $nin: exactObjectIds } }] };
+          const restSkip = Math.max(0, offset - exactIdMatches.length);
+          const restMatches = await fetchBucketedTasks(restQuery, restSkip, remainingNeeded);
+          tasks = [...exactSlice, ...restMatches];
+        } else {
+          tasks = exactSlice;
+        }
+      } else {
+        tasks = await fetchBucketedTasks(query, offset, limit);
+      }
+    } else {
+      tasks = await fetchBucketedTasks(query, offset, limit);
+    }
 
     // Assemble subtasks for each task into a deck
     const taskIds = tasks.map(t => t._id);

@@ -221,19 +221,6 @@ const DeadlineRequestsPage: React.FC = () => {
               : 'Review, endorse, or approve deadline extensions for tasks in your department.'}
           </p>
         </div>
-
-        <div className="dr-header-actions">
-          <button 
-            type="button" 
-            className="dr-refresh-btn" 
-            onClick={() => fetchRequests(activeTab, search, page)}
-            disabled={loading}
-            title="Refresh requests"
-          >
-            <RotateCcw size={14} className={loading ? 'animate-spin' : ''} />
-            <span>Refresh</span>
-          </button>
-        </div>
       </div>
 
       {/* Filter Tabs & Search Controls */}

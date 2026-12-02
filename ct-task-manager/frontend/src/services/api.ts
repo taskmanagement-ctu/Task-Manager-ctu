@@ -102,6 +102,9 @@ const fetchWithAuth = async (endpoint: string, options: RequestInit = {}) => {
       headers,
     });
   } catch (networkError: any) {
+    if (networkError?.name === 'AbortError') {
+      throw networkError;
+    }
     throw new Error('Unable to connect to the server. Please check your connection or verify the backend is running.');
   }
 
@@ -871,7 +874,7 @@ export const api = {
     });
   },
 
-  getTasks: async (params: { page?: number; limit?: number; search?: string; status?: string; assignee?: string; sortBy?: string; workflow?: string; reviewStage?: string; taskType?: string; department?: string; teamOnly?: string; delegatedAdminOnly?: string }): Promise<{ success: boolean; data: { tasks: any[]; pagination: Pagination } }> => {
+  getTasks: async (params: { page?: number; limit?: number; search?: string; status?: string; assignee?: string; sortBy?: string; workflow?: string; reviewStage?: string; taskType?: string; department?: string; teamOnly?: string; delegatedAdminOnly?: string; signal?: AbortSignal }): Promise<{ success: boolean; data: { tasks: any[]; pagination: Pagination } }> => {
     const query = new URLSearchParams();
     if (params.page) query.set('page', String(params.page));
     if (params.limit) query.set('limit', String(params.limit));
@@ -886,7 +889,7 @@ export const api = {
     if (params.teamOnly) query.set('teamOnly', params.teamOnly);
     if (params.delegatedAdminOnly) query.set('delegatedAdminOnly', params.delegatedAdminOnly);
 
-    return fetchWithAuth(`/api/tasks?${query.toString()}`);
+    return fetchWithAuth(`/api/tasks?${query.toString()}`, params.signal ? { signal: params.signal } : {});
   },
 
   getTaskById: async (id: string): Promise<{ success: boolean; data: { task: any } }> => {

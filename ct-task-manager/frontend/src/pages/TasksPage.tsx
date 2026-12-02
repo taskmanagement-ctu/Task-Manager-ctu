@@ -35,6 +35,9 @@ const TasksPage: React.FC = () => {
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1);
   const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const latestRequestIdRef = useRef(0);
   const [statusFilter, setStatusFilter] = useState('All');
   const [priorityFilter, setPriorityFilter] = useState('All'); // Color/Priority filter
   const [schoolFilter, setSchoolFilter] = useState('All');     // Department/School filter
@@ -119,28 +122,53 @@ const TasksPage: React.FC = () => {
     }
   };
   
-  const loadTasks = async (targetPage?: number) => {
+  useEffect(() => {
+    const trimmed = search.trim();
+    if (!trimmed) {
+      setDebouncedSearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  const loadTasks = async (targetPage?: number, overrideSearch?: string) => {
+    if (abortControllerRef.current) {
+      abortControllerRef.current.abort();
+    }
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const requestId = ++latestRequestIdRef.current;
+
     try {
       setLoading(true);
       setError('');
       const p = targetPage !== undefined ? targetPage : page;
+      const activeSearch = overrideSearch !== undefined ? overrideSearch : debouncedSearch;
       const res = await api.getTasks({
         page: p,
         limit: 50, // Fetch a larger batch to support client-side priority/sorting
-        search,
+        search: activeSearch,
         status: statusFilter !== 'All' ? statusFilter : undefined,
         taskType: taskTypeFilter !== 'All' ? taskTypeFilter : undefined,
         department: (!teamOnlyFilter && schoolFilter !== 'All') ? schoolFilter : undefined,
         teamOnly: teamOnlyFilter ? 'true' : undefined,
         delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
         sortBy: 'createdAt_desc',
+        signal: controller.signal,
       });
+      if (requestId !== latestRequestIdRef.current) return;
       setTasks(res.data.tasks);
       setTotalPages(res.data.pagination.totalPages);
     } catch (err: any) {
+      if (err?.name === 'AbortError' || requestId !== latestRequestIdRef.current) return;
       setError(err.message);
     } finally {
-      setLoading(false);
+      if (requestId === latestRequestIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -234,7 +262,7 @@ const TasksPage: React.FC = () => {
     if (user && !isCreatingTask) {
       loadTasks();
     }
-  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, user, search, isCreatingTask]);
+  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, user, debouncedSearch, isCreatingTask]);
 
   // Handle openTask / openChat from notification popup click
   useEffect(() => {
@@ -306,10 +334,36 @@ const TasksPage: React.FC = () => {
       filtered = filtered.filter(t => t.isSubtask);
     }
 
-    // Default sort: New + Incomplete first (newest createdAt first), then completed (latest completed first)
+    // Relevance scoring when searching (exact taskId match always ranks first)
+    const activeSearchQuery = (debouncedSearch || search).trim().toLowerCase();
+    const cleanSearchId = activeSearchQuery.startsWith('#') ? activeSearchQuery.slice(1).trim() : activeSearchQuery;
+    const isNumericQuery = /^\d+$/.test(cleanSearchId);
+    const paddedSearchId = isNumericQuery ? cleanSearchId.padStart(5, '0') : cleanSearchId;
+
+    const getSearchRelevanceRank = (t: any): number => {
+      if (!activeSearchQuery) return 0;
+      const tid = (t.taskId || '').toLowerCase();
+      if (tid && (tid === cleanSearchId || (isNumericQuery && tid === paddedSearchId))) {
+        return 0; // Exact taskId match
+      }
+      if (tid && cleanSearchId && tid.includes(cleanSearchId)) {
+        return 1; // Partial taskId match
+      }
+      if ((t.title || '').toLowerCase().includes(activeSearchQuery)) {
+        return 2; // Title match
+      }
+      return 3; // Description / assignee match
+    };
+
+    // Default sort: Search relevance first (when searching), then Incomplete first, then newest createdAt
     const completedStatuses = ['completed', 'approved'];
     
     filtered.sort((a, b) => {
+      if (activeSearchQuery) {
+        const rankDiff = getSearchRelevanceRank(a) - getSearchRelevanceRank(b);
+        if (rankDiff !== 0) return rankDiff;
+      }
+
       const aCompleted = completedStatuses.includes(a.status);
       const bCompleted = completedStatuses.includes(b.status);
 
@@ -346,7 +400,8 @@ const TasksPage: React.FC = () => {
       }
       setPage(1);
       setSearch('');
-      await loadTasks(1);
+      setDebouncedSearch('');
+      await loadTasks(1, '');
       setIsCreatingTask(false);
       setCreatingSubtaskFor(null);
       return result;

@@ -101,17 +101,20 @@
 }
 
 .staff-widget.overdue {
-  background: #fee2e2;
-  border: 1px solid #fca5a5;
+  background: #708090;
+  border: 1px solid #64748b;
+}
+.staff-widget.overdue .staff-widget-title {
+  color: rgba(255, 255, 255, 0.9);
 }
 .staff-widget.overdue .staff-widget-icon {
-  color: #ef4444;
+  color: #ffffff;
 }
 .staff-widget.overdue .staff-widget-value {
-  color: #b91c1c;
+  color: #ffffff;
 }
 .staff-widget.overdue .staff-widget-sub {
-  color: #b91c1c;
+  color: rgba(255, 255, 255, 0.9);
 }
 
 .staff-widget-bars {
