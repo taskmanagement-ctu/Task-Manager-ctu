@@ -32,12 +32,12 @@ const formatToLocalDateTimeInput = (dateString?: string | Date) => {
   return `${year}-${month}-${day}T${hours}:${minutes}`;
 };
 
-const TaskCard: React.FC<TaskCardProps> = ({ 
-  task, 
-  currentUser, 
-  onClick, 
+const TaskCard: React.FC<TaskCardProps> = ({
+  task,
+  currentUser,
+  onClick,
   onEdit,
-  onCreateSubtask: _onCreateSubtask, 
+  onCreateSubtask: _onCreateSubtask,
   onOpenChat,
   forceExpanded,
   availableAssignees = [],
@@ -277,14 +277,14 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const isCompleted = task.status === 'completed' || task.status === 'approved';
   const isSubmitted = task.status === 'submitted_for_review';
   const canAddSubtask = !task.isSubtask && !isCompleted && (
-    currentUser?.role === 'super_admin' || 
+    currentUser?.role === 'super_admin' ||
     currentUser?.role === 'department_admin'
   );
-  
+
   // Card Deck detection
   const subtaskCount = (task.subtasks?.length ?? 0) || task.subtaskCount || progress?.total || 0;
   const hasDeck = !task.isSubtask && subtaskCount > 0;
-  
+
   // Calculate urgency from deadline (frozen at submission/completion if submitted/completed)
   const urgency = calculateUrgency(task);
   const cardStyle = getUrgencyCardStyle(urgency);
@@ -353,14 +353,14 @@ const TaskCard: React.FC<TaskCardProps> = ({
   // Format deadline for UI
   const formatDeadline = (dateString: string) => {
     if (isCompleted) {
-       return formatDateDDMMYYYY(dateString);
+      return formatDateDDMMYYYY(dateString);
     }
-    
+
     const deadline = new Date(dateString);
     const now = new Date();
     const diffTime = deadline.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)); 
-    
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
+
     if (diffDays < 0) {
       return `${Math.abs(diffDays)} days ago`;
     } else if (diffDays === 0) {
@@ -400,9 +400,9 @@ const TaskCard: React.FC<TaskCardProps> = ({
           <div className="tc-deck-layer-1" />
         </>
       )}
-      <div 
-        className={`tc-card ${isExpanded ? 'tc-is-expanded' : 'tc-is-collapsed'} ${hasDeck ? 'tc-has-deck' : ''}`} 
-        style={cardStyle} 
+      <div
+        className={`tc-card ${isExpanded ? 'tc-is-expanded' : 'tc-is-collapsed'} ${hasDeck ? 'tc-has-deck' : ''}`}
+        style={cardStyle}
         onClick={handleCardClick}
       >
         {/* ── Header ── */}
@@ -437,533 +437,533 @@ const TaskCard: React.FC<TaskCardProps> = ({
               </div>
             )}
           </div>
-        
-        <div className="tc-header-right">
-          <div className="tc-urgency-badge">
-            <span 
-              className="tc-priority-dot" 
-              style={{ 
-                width: '7px', 
-                height: '7px', 
-                borderRadius: '50%', 
-                backgroundColor: urgencyColor, 
-                display: 'inline-block',
-                boxShadow: `0 0 6px ${urgencyColor}40`
-              }} 
-            />
-            <span style={{ fontSize: '0.68rem', fontWeight: 700, color: urgencyColor, textTransform: 'uppercase' }}>
-              {urgencyLabel}
-            </span>
-          </div>
 
-          {/* WhatsApp-style Edited Badge with SVG icon */}
-          {task.isEdited && (
-            <div 
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '0.25rem',
-                fontSize: '0.66rem',
-                fontWeight: 600,
-                color: '#475569',
-                backgroundColor: '#f1f5f9',
-                border: '1px solid #cbd5e1',
-                borderRadius: '4px',
-                padding: '0.12rem 0.45rem'
-              }}
-              title={task.editedAt ? `Edited: ${formatDateDDMMYYYY(task.editedAt)}` : 'Task details were edited by creator'}
-            >
-              <PencilLine size={10} color="#64748b" />
-              <span>Edited</span>
-            </div>
-          )}
-
-          <div className={`tc-status-pill ${pillClass}`}>{statusText}</div>
-        </div>
-      </div>
-      
-      {/* ── Title ── */}
-      <h3 className={`tc-title ${isCompleted ? 'completed' : ''}`}>
-        {task.title}
-      </h3>
-
-      {/* Delegated Super Admin Creator Indicator (Visible to Primary Super Admin 10001) */}
-      {currentUser?.universityId === '10001' && 
-       task.createdBy?.role === 'super_admin' && 
-       task.createdBy?.universityId !== '10001' && (
-        <div style={{
-          background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
-          border: '1px solid #ddd6fe',
-          borderRadius: '6px',
-          padding: '0.3rem 0.6rem',
-          margin: '0.35rem 0 0.6rem 0',
-          fontSize: '0.74rem',
-          color: '#5b21b6',
-          display: 'flex',
-          alignItems: 'center',
-          gap: '0.4rem',
-          fontWeight: 600
-        }}>
-          <span>🛡️</span>
-          <span>Created &amp; Assigned by Super Admin: <strong>{(task.createdBy?.universityId === '24051' || task.createdBy?.email === 'vc@ctuniversity.in' || task.createdBy?.name?.toLowerCase().includes('nitin')) ? "Vice Chancellor's Office" : task.createdBy.name}</strong> ({task.createdBy.universityId})</span>
-        </div>
-      )}
-
-      {/* ── Collapsible Body (Hidden by default on mobile, expands smoothly) ── */}
-      <div className={`tc-collapsible-body ${isExpanded ? 'expanded' : 'collapsed'}`}>
-        {task.isSubtask && task.parentTaskId && (
-          <div className="tc-parent-ref">
-            <CornerDownRight size={12} />
-            <span>Subtask of #{task.parentTaskId.taskId} - {task.parentTaskId.title}</span>
-          </div>
-        )}
-        
-        {task.description && (
-          <div className="tc-desc">
-            {task.description}
-          </div>
-        )}
-
-        {/* ── Subtasks Downwards Section for Main Tasks ── */}
-        {!task.isSubtask && (
-          <div className="tc-subtasks-section" onClick={(e) => e.stopPropagation()}>
-            <div className="tc-subtasks-header">
-              <div className="tc-subtasks-header-left">
-                {subtaskCount > 0 ? (
-                  <button 
-                    type="button"
-                    className={`tc-subtasks-toggle-btn ${isSubtasksOpen ? 'open' : ''}`}
-                    onClick={handleToggleSubtasks}
-                    title={isSubtasksOpen ? "Hide subtasks" : "View subtasks"}
-                  >
-                    <Layers size={13} />
-                    <span>{subtaskCount === 1 ? 'Subtask' : 'Subtasks'} ({progress?.approved || 0}/{subtaskCount})</span>
-                    {isSubtasksOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
-                  </button>
-                ) : (
-                  <span className="tc-subtasks-empty-label">
-                    <ListTree size={13} /> Subtasks (0)
-                  </span>
-                )}
-              </div>
-
-              {canAddSubtask && !isAddingSubtask && (
-                <button 
-                  type="button"
-                  className="tc-add-subtask-action-btn"
-                  onClick={handleOpenAddSubtask}
-                  title="Add subtask directly downwards"
-                >
-                  <Plus size={13} />
-                  <span>Add Subtask</span>
-                </button>
-              )}
+          <div className="tc-header-right">
+            <div className="tc-urgency-badge">
+              <span
+                className="tc-priority-dot"
+                style={{
+                  width: '7px',
+                  height: '7px',
+                  borderRadius: '50%',
+                  backgroundColor: urgencyColor,
+                  display: 'inline-block',
+                  boxShadow: `0 0 6px ${urgencyColor}40`
+                }}
+              />
+              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: urgencyColor, textTransform: 'uppercase' }}>
+                {urgencyLabel}
+              </span>
             </div>
 
-            {/* Progress Bar for subtasks */}
-            {progress && progress.total > 0 && !isCompleted && (
-              <div className="tc-progress-container" style={{ margin: '0.35rem 0 0.5rem 0' }}>
-                <div className="tc-progress-bar">
-                  <div className="tc-progress-fill" style={{ width: `${progress.percentage}%` }}></div>
-                </div>
+            {/* WhatsApp-style Edited Badge with SVG icon */}
+            {task.isEdited && (
+              <div
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '0.25rem',
+                  fontSize: '0.66rem',
+                  fontWeight: 600,
+                  color: '#475569',
+                  backgroundColor: '#f1f5f9',
+                  border: '1px solid #cbd5e1',
+                  borderRadius: '4px',
+                  padding: '0.12rem 0.45rem'
+                }}
+                title={task.editedAt ? `Edited: ${formatDateDDMMYYYY(task.editedAt)}` : 'Task details were edited by creator'}
+              >
+                <PencilLine size={10} color="#64748b" />
+                <span>Edited</span>
               </div>
             )}
 
-            {/* Inline Downwards Subtask Form */}
-            {isAddingSubtask && (
-              <div className="tc-inline-subtask-form">
-                <div className="tc-subtask-form-header">
-                  <div className="tc-subtask-form-title">
-                    <Plus size={13} color="#2563eb" />
-                    <span>New Subtask for #{task.taskId}</span>
-                  </div>
-                  <button 
-                    type="button" 
-                    className="tc-subtask-close-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsAddingSubtask(false);
-                      setSubtaskError('');
-                    }}
-                    title="Close"
-                  >
-                    <X size={13} />
-                  </button>
-                </div>
+            <div className={`tc-status-pill ${pillClass}`}>{statusText}</div>
+          </div>
+        </div>
 
-                {subtaskError && (
-                  <div className="tc-subtask-form-error">{subtaskError}</div>
-                )}
-                {subtaskSuccess && (
-                  <div className="tc-subtask-form-success">{subtaskSuccess}</div>
-                )}
+        {/* ── Title ── */}
+        <h3 className={`tc-title ${isCompleted ? 'completed' : ''}`}>
+          {task.title}
+        </h3>
 
-                <div className="tc-subtask-input-group">
-                  <label className="tc-subtask-label">Title *</label>
-                  <input 
-                    type="text" 
-                    className="tc-subtask-input" 
-                    placeholder="Enter subtask title..."
-                    value={subtaskTitle}
-                    onChange={(e) => setSubtaskTitle(e.target.value)}
-                    autoFocus
-                  />
-                </div>
+        {/* Delegated Super Admin Creator Indicator (Visible to Primary Super Admin 10001) */}
+        {currentUser?.universityId === '10001' &&
+          task.createdBy?.role === 'super_admin' &&
+          task.createdBy?.universityId !== '10001' && (
+            <div style={{
+              background: 'linear-gradient(135deg, #f5f3ff 0%, #ede9fe 100%)',
+              border: '1px solid #ddd6fe',
+              borderRadius: '6px',
+              padding: '0.3rem 0.6rem',
+              margin: '0.35rem 0 0.6rem 0',
+              fontSize: '0.74rem',
+              color: '#5b21b6',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              fontWeight: 600
+            }}>
+              <span>🛡️</span>
+              <span>Created &amp; Assigned by Super Admin: <strong>{(task.createdBy?.universityId === '24051' || task.createdBy?.email === 'vc@ctuniversity.in' || task.createdBy?.name?.toLowerCase().includes('nitin')) ? "Vice Chancellor's Office" : task.createdBy.name}</strong> ({task.createdBy.universityId})</span>
+            </div>
+          )}
 
-                <div className="tc-subtask-input-group">
-                  <label className="tc-subtask-label">Description / Instructions</label>
-                  <textarea 
-                    className="tc-subtask-textarea" 
-                    placeholder="Instructions or requirements..."
-                    rows={2}
-                    value={subtaskDesc}
-                    onChange={(e) => setSubtaskDesc(e.target.value)}
-                  />
-                </div>
+        {/* ── Collapsible Body (Hidden by default on mobile, expands smoothly) ── */}
+        <div className={`tc-collapsible-body ${isExpanded ? 'expanded' : 'collapsed'}`}>
+          {task.isSubtask && task.parentTaskId && (
+            <div className="tc-parent-ref">
+              <CornerDownRight size={12} />
+              <span>Subtask of #{task.parentTaskId.taskId} - {task.parentTaskId.title}</span>
+            </div>
+          )}
 
-                <div className="tc-subtask-grid-2">
-                  <div className="tc-subtask-input-group">
-                    <label className="tc-subtask-label">Assign To *</label>
-                    <select 
-                      className="tc-subtask-select"
-                      value={subtaskAssignee}
-                      onChange={(e) => setSubtaskAssignee(e.target.value)}
+          {task.description && (
+            <div className="tc-desc">
+              {task.description}
+            </div>
+          )}
+
+          {/* ── Subtasks Downwards Section for Main Tasks ── */}
+          {!task.isSubtask && (
+            <div className="tc-subtasks-section" onClick={(e) => e.stopPropagation()}>
+              <div className="tc-subtasks-header">
+                <div className="tc-subtasks-header-left">
+                  {subtaskCount > 0 ? (
+                    <button
+                      type="button"
+                      className={`tc-subtasks-toggle-btn ${isSubtasksOpen ? 'open' : ''}`}
+                      onClick={handleToggleSubtasks}
+                      title={isSubtasksOpen ? "Hide subtasks" : "View subtasks"}
                     >
-                      <option value="">-- Select Assignee --</option>
-                      {internalAssignees.map(u => {
-                        const uid = u._id || u.id;
-                        return (
-                          <option key={uid} value={uid}>
-                            {u.name} {u.universityId ? `(${u.universityId})` : ''} - {u.role === 'department_admin' ? 'Admin' : 'Staff'}{u.department ? ` [${u.department}]` : ''}
-                          </option>
-                        );
-                      })}
-                    </select>
+                      <Layers size={13} />
+                      <span>{subtaskCount === 1 ? 'Subtask' : 'Subtasks'} ({progress?.approved || 0}/{subtaskCount})</span>
+                      {isSubtasksOpen ? <ChevronUp size={12} /> : <ChevronDown size={12} />}
+                    </button>
+                  ) : (
+                    <span className="tc-subtasks-empty-label">
+                      <ListTree size={13} /> Subtasks (0)
+                    </span>
+                  )}
+                </div>
+
+                {canAddSubtask && !isAddingSubtask && (
+                  <button
+                    type="button"
+                    className="tc-add-subtask-action-btn"
+                    onClick={handleOpenAddSubtask}
+                    title="Add subtask directly downwards"
+                  >
+                    <Plus size={13} />
+                    <span>Add Subtask</span>
+                  </button>
+                )}
+              </div>
+
+              {/* Progress Bar for subtasks */}
+              {progress && progress.total > 0 && !isCompleted && (
+                <div className="tc-progress-container" style={{ margin: '0.35rem 0 0.5rem 0' }}>
+                  <div className="tc-progress-bar">
+                    <div className="tc-progress-fill" style={{ width: `${progress.percentage}%` }}></div>
+                  </div>
+                </div>
+              )}
+
+              {/* Inline Downwards Subtask Form */}
+              {isAddingSubtask && (
+                <div className="tc-inline-subtask-form">
+                  <div className="tc-subtask-form-header">
+                    <div className="tc-subtask-form-title">
+                      <Plus size={13} color="#2563eb" />
+                      <span>New Subtask for #{task.taskId}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="tc-subtask-close-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsAddingSubtask(false);
+                        setSubtaskError('');
+                      }}
+                      title="Close"
+                    >
+                      <X size={13} />
+                    </button>
                   </div>
 
+                  {subtaskError && (
+                    <div className="tc-subtask-form-error">{subtaskError}</div>
+                  )}
+                  {subtaskSuccess && (
+                    <div className="tc-subtask-form-success">{subtaskSuccess}</div>
+                  )}
+
                   <div className="tc-subtask-input-group">
-                    <label className="tc-subtask-label">
-                      Deadline * <span className="tc-deadline-hint">(Max: {formatDateDDMMYYYY(task.deadline)})</span>
-                    </label>
-                    <input 
-                      type="datetime-local" 
-                      className="tc-subtask-input" 
-                      value={subtaskDeadline}
-                      max={formatToLocalDateTimeInput(task.deadline)}
-                      onChange={(e) => setSubtaskDeadline(e.target.value)}
+                    <label className="tc-subtask-label">Title *</label>
+                    <input
+                      type="text"
+                      className="tc-subtask-input"
+                      placeholder="Enter subtask title..."
+                      value={subtaskTitle}
+                      onChange={(e) => setSubtaskTitle(e.target.value)}
+                      autoFocus
                     />
                   </div>
+
+                  <div className="tc-subtask-input-group">
+                    <label className="tc-subtask-label">Description / Instructions</label>
+                    <textarea
+                      className="tc-subtask-textarea"
+                      placeholder="Instructions or requirements..."
+                      rows={2}
+                      value={subtaskDesc}
+                      onChange={(e) => setSubtaskDesc(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="tc-subtask-grid-2">
+                    <div className="tc-subtask-input-group">
+                      <label className="tc-subtask-label">Assign To *</label>
+                      <select
+                        className="tc-subtask-select"
+                        value={subtaskAssignee}
+                        onChange={(e) => setSubtaskAssignee(e.target.value)}
+                      >
+                        <option value="">-- Select Assignee --</option>
+                        {internalAssignees.map(u => {
+                          const uid = u._id || u.id;
+                          return (
+                            <option key={uid} value={uid}>
+                              {u.name} {u.universityId ? `(${u.universityId})` : ''} - {u.role === 'department_admin' ? 'Admin' : 'Staff'}{u.department ? ` [${u.department}]` : ''}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+
+                    <div className="tc-subtask-input-group">
+                      <label className="tc-subtask-label">
+                        Deadline * <span className="tc-deadline-hint">(Max: {formatDateDDMMYYYY(task.deadline)})</span>
+                      </label>
+                      <input
+                        type="datetime-local"
+                        className="tc-subtask-input"
+                        value={subtaskDeadline}
+                        max={formatToLocalDateTimeInput(task.deadline)}
+                        onChange={(e) => setSubtaskDeadline(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="tc-subtask-form-actions">
+                    <button
+                      type="button"
+                      className="tc-subtask-cancel-btn"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setIsAddingSubtask(false);
+                        setSubtaskError('');
+                      }}
+                      disabled={isSubmittingSubtask}
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      className="tc-subtask-submit-btn"
+                      onClick={handleCreateSubtaskSubmit}
+                      disabled={isSubmittingSubtask}
+                    >
+                      {isSubmittingSubtask ? (
+                        <>
+                          <Loader2 size={13} className="tc-spinner" />
+                          <span>Creating...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Check size={13} />
+                          <span>Create Subtask</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
+              )}
 
-                <div className="tc-subtask-form-actions">
-                  <button 
-                    type="button" 
-                    className="tc-subtask-cancel-btn"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setIsAddingSubtask(false);
-                      setSubtaskError('');
-                    }}
-                    disabled={isSubmittingSubtask}
-                  >
-                    Cancel
-                  </button>
-                  <button 
-                    type="button" 
-                    className="tc-subtask-submit-btn"
-                    onClick={handleCreateSubtaskSubmit}
-                    disabled={isSubmittingSubtask}
-                  >
-                    {isSubmittingSubtask ? (
-                      <>
-                        <Loader2 size={13} className="tc-spinner" />
-                        <span>Creating...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check size={13} />
-                        <span>Create Subtask</span>
-                      </>
-                    )}
-                  </button>
+              {/* Downwards Subtasks Drawer */}
+              {isSubtasksOpen && (
+                <div className="tc-subtasks-drawer">
+                  {loadingSubtasks ? (
+                    <div className="tc-subtasks-loading">
+                      <Loader2 size={13} className="tc-spinner" />
+                      <span>Loading subtasks...</span>
+                    </div>
+                  ) : subtasksList.length === 0 ? (
+                    <div className="tc-subtasks-empty">
+                      No subtasks created yet. Click "+ Add Subtask" above to create one.
+                    </div>
+                  ) : (
+                    <div className="tc-subtasks-list">
+                      {subtasksList.map(st => {
+                        const stAssignee = st.delegatedTo || st.assignedTo;
+                        const isStCompleted = st.status === 'completed' || st.status === 'approved';
+                        return (
+                          <div
+                            key={st._id}
+                            className="tc-subtask-item"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onClick(st);
+                            }}
+                            title="Click to view/edit subtask"
+                          >
+                            <div className="tc-subtask-item-main">
+                              <span className="tc-subtask-item-id">#{st.taskId}</span>
+                              <span className={`tc-subtask-item-title ${isStCompleted ? 'completed' : ''}`}>
+                                {st.title}
+                              </span>
+                            </div>
+                            <div className="tc-subtask-item-meta">
+                              {st.coAssignees && st.coAssignees.length > 0 ? (
+                                <span className="tc-subtask-item-assignee" title={`Team: ${st.coAssignees.map((ca: any) => ca.name || ca.universityId).join(', ')}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                  <Users size={11} /> Team ({st.coAssignees.length})
+                                </span>
+                              ) : (
+                                <span className="tc-subtask-item-assignee" title={stAssignee ? `${stAssignee.name || ''} (${stAssignee.universityId || 'No ID'})` : 'Unassigned'} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
+                                  <User size={11} /> {stAssignee ? `${stAssignee.name || ''} ${stAssignee.universityId ? `(${stAssignee.universityId})` : ''}`.trim() || 'Unassigned' : 'Unassigned'}
+                                </span>
+                              )}
+                              {st.createdAt && (
+                                <span className="tc-subtask-item-date" title={`Created: ${new Date(st.createdAt).toLocaleString()}`}>
+                                  🕒 {formatDateDDMMYYYY(st.createdAt)}
+                                </span>
+                              )}
+                              <span className="tc-subtask-item-date">
+                                📅 {formatDateDDMMYYYY(st.deadline)}
+                              </span>
+                              <span className={`tc-subtask-pill tc-subtask-pill-${st.status}`}>
+                                {st.status.replace(/_/g, ' ')}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
-              </div>
-            )}
-
-            {/* Downwards Subtasks Drawer */}
-            {isSubtasksOpen && (
-              <div className="tc-subtasks-drawer">
-                {loadingSubtasks ? (
-                  <div className="tc-subtasks-loading">
-                    <Loader2 size={13} className="tc-spinner" />
-                    <span>Loading subtasks...</span>
-                  </div>
-                ) : subtasksList.length === 0 ? (
-                  <div className="tc-subtasks-empty">
-                    No subtasks created yet. Click "+ Add Subtask" above to create one.
-                  </div>
-                ) : (
-                  <div className="tc-subtasks-list">
-                    {subtasksList.map(st => {
-                      const stAssignee = st.delegatedTo || st.assignedTo;
-                      const isStCompleted = st.status === 'completed' || st.status === 'approved';
-                      return (
-                        <div 
-                          key={st._id} 
-                          className="tc-subtask-item"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            onClick(st);
-                          }}
-                          title="Click to view/edit subtask"
-                        >
-                          <div className="tc-subtask-item-main">
-                            <span className="tc-subtask-item-id">#{st.taskId}</span>
-                            <span className={`tc-subtask-item-title ${isStCompleted ? 'completed' : ''}`}>
-                              {st.title}
-                            </span>
-                          </div>
-                          <div className="tc-subtask-item-meta">
-                            {st.coAssignees && st.coAssignees.length > 0 ? (
-                              <span className="tc-subtask-item-assignee" title={`Team: ${st.coAssignees.map((ca: any) => ca.name || ca.universityId).join(', ')}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                                <Users size={11} /> Team ({st.coAssignees.length})
-                              </span>
-                            ) : (
-                              <span className="tc-subtask-item-assignee" title={stAssignee ? `${stAssignee.name || ''} (${stAssignee.universityId || 'No ID'})` : 'Unassigned'} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
-                                <User size={11} /> {stAssignee ? `${stAssignee.name || ''} ${stAssignee.universityId ? `(${stAssignee.universityId})` : ''}`.trim() || 'Unassigned' : 'Unassigned'}
-                              </span>
-                            )}
-                            {st.createdAt && (
-                              <span className="tc-subtask-item-date" title={`Created: ${new Date(st.createdAt).toLocaleString()}`}>
-                                🕒 {formatDateDDMMYYYY(st.createdAt)}
-                              </span>
-                            )}
-                            <span className="tc-subtask-item-date">
-                              📅 {formatDateDDMMYYYY(st.deadline)}
-                            </span>
-                            <span className={`tc-subtask-pill tc-subtask-pill-${st.status}`}>
-                              {st.status.replace(/_/g, ' ')}
-                            </span>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-        )}
-
-        {/* Mobile View Full Details Action Button */}
-        <div className="tc-expanded-actions">
-          <button 
-            type="button" 
-            className="tc-open-modal-btn"
-            onClick={(e) => {
-              e.stopPropagation();
-              onClick(task);
-            }}
-          >
-            <ExternalLink size={13} />
-            <span>Open Task & Edit</span>
-          </button>
-        </div>
-      </div>
-
-      {/* ── Footer / Meta Row ── */}
-      <div className="tc-footer">
-        <div className="tc-footer-left">
-          {/* Assignee (Name & ID) */}
-          {task.assignmentMode === 'shared' || (task.coAssignees && task.coAssignees.length > 1) ? (
-            <div 
-              className="tc-assignee" 
-              title={`Team: ${task.coAssignees?.map((ca: any) => ca.name || ca.universityId).join(', ') || 'Shared'}`}
-            >
-              <div className="tc-avatar" style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', fontWeight: 700, fontSize: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                <Users size={14} />
-              </div>
-              <div className="tc-assignee-info">
-                <span className="tc-assignee-name" style={{ color: '#1d4ed8', fontWeight: 600 }}>
-                  Team Task ({task.coAssignees?.length || 2} Staff)
-                </span>
-                <span className="tc-assignee-id" style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {task.coAssignees?.map((ca: any) => ca.name?.split(' ')[0] || ca.universityId).join(', ')}
-                </span>
-              </div>
-            </div>
-          ) : (
-            <div 
-              className="tc-assignee" 
-              title={displayAssignee ? `${displayAssignee.name || 'User'} (${displayAssignee.universityId || 'No ID'})` : 'Unassigned'}
-            >
-              <div className="tc-avatar">
-                {displayAssignee?.name ? (
-                  <img 
-                    src={`https://ui-avatars.com/api/?name=${encodeURIComponent(displayAssignee.name)}&background=e2e8f0&color=0f172a`} 
-                    alt="avatar" 
-                    title={`Assigned to ${displayAssignee.name}`} 
-                  />
-                ) : '?'}
-              </div>
-              <div className="tc-assignee-info">
-                <span className="tc-assignee-name">
-                  {(displayAssignee?.universityId === '24051' || displayAssignee?.email === 'vc@ctuniversity.in' || displayAssignee?.name?.toLowerCase().includes('nitin')) ? "Vice Chancellor's Office" : (displayAssignee?.name || 'Unassigned')}
-                </span>
-                {displayAssignee?.universityId && (
-                  <span className="tc-assignee-id">
-                    ({displayAssignee.universityId})
-                  </span>
-                )}
-              </div>
+              )}
             </div>
           )}
 
-          {/* Task Created Date */}
-          {task.createdAt && (
-            <div className="tc-created-date" title={`Created on: ${new Date(task.createdAt).toLocaleString()}`}>
-              <Clock size={12} />
-              <span>Created: {formatDateDDMMYYYY(task.createdAt)}</span>
-            </div>
-          )}
-          
-          {/* Deadline */}
-          <div className={`tc-deadline ${isOverdue ? 'overdue' : ''}`} style={{ color: isOverdue ? '#dc2626' : urgencyColor }}>
-            {isCompleted ? <CheckCircle2 size={13} /> : <Calendar size={13} className={isOverdue ? "text-red-500" : ""} />}
-            <span>{formatDeadline(task.deadline)}</span>
-          </div>
-
-          {completionTimeline && isExpanded && (
-            <div className="tc-completion-timeline" style={{ color: completionTimeline.color }}>
-              {completionTimeline.icon} {completionTimeline.text}
-            </div>
-          )}
-        </div>
-
-        <div className="tc-footer-right">
-          {/* Quick Start Button for Assignee */}
-          {isAssigned && task.status === 'pending' && (
-            <button 
+          {/* Mobile View Full Details Action Button */}
+          <div className="tc-expanded-actions">
+            <button
               type="button"
-              className="tc-start-btn"
-              title="Start working on this task (Move to In Progress)"
-              onClick={handleQuickStartTask}
-              disabled={isStartingTask}
-            >
-              {isStartingTask ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} fill="currentColor" />}
-              <span>Start</span>
-            </button>
-          )}
-
-          {isAssigned && task.status === 'rejected' && (
-            <button 
-              type="button"
-              className="tc-start-btn restart"
-              title="Restart working on this task"
-              onClick={handleQuickStartTask}
-              disabled={isStartingTask}
-            >
-              {isStartingTask ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} fill="currentColor" />}
-              <span>Restart</span>
-            </button>
-          )}
-
-          {isAssigned && (task.status === 'in_progress' || task.status === 'completed') && (
-            <button 
-              type="button"
-              className="tc-submit-btn"
-              title="Open task to review and submit"
+              className="tc-open-modal-btn"
               onClick={(e) => {
                 e.stopPropagation();
                 onClick(task);
               }}
             >
-              <CheckCircle2 size={11} />
-              <span>Submit</span>
+              <ExternalLink size={13} />
+              <span>Open Task & Edit</span>
             </button>
-          )}
+          </div>
+        </div>
 
-          {/* Edit Button (Creator or Super Admin) */}
-          {canEdit && (
-            <button 
-              type="button"
-              className="tc-edit-btn"
-              title="Edit Task Details"
-              onClick={(e) => {
-                e.stopPropagation();
-                if (onEdit) {
-                  onEdit(task);
-                } else {
+        {/* ── Footer / Meta Row ── */}
+        <div className="tc-footer">
+          <div className="tc-footer-left">
+            {/* Assignee (Name & ID) */}
+            {task.assignmentMode === 'shared' || (task.coAssignees && task.coAssignees.length > 1) ? (
+              <div
+                className="tc-assignee"
+                title={`Team: ${task.coAssignees?.map((ca: any) => ca.name || ca.universityId).join(', ') || 'Shared'}`}
+              >
+                <div className="tc-avatar" style={{ backgroundColor: '#eff6ff', color: '#1d4ed8', fontWeight: 700, fontSize: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                  <Users size={14} />
+                </div>
+                <div className="tc-assignee-info">
+                  <span className="tc-assignee-name" style={{ color: '#1d4ed8', fontWeight: 600 }}>
+                    Team Task ({task.coAssignees?.length || 2} Staff)
+                  </span>
+                  <span className="tc-assignee-id" style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {task.coAssignees?.map((ca: any) => ca.name?.split(' ')[0] || ca.universityId).join(', ')}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div
+                className="tc-assignee"
+                title={displayAssignee ? `${displayAssignee.name || 'User'} (${displayAssignee.universityId || 'No ID'})` : 'Unassigned'}
+              >
+                <div className="tc-avatar">
+                  {displayAssignee?.name ? (
+                    <img
+                      src={`https://ui-avatars.com/api/?name=${encodeURIComponent(displayAssignee.name)}&background=e2e8f0&color=0f172a`}
+                      alt="avatar"
+                      title={`Assigned to ${displayAssignee.name}`}
+                    />
+                  ) : '?'}
+                </div>
+                <div className="tc-assignee-info">
+                  <span className="tc-assignee-name">
+                    {(displayAssignee?.universityId === '24051' || displayAssignee?.email === 'vc@ctuniversity.in' || displayAssignee?.name?.toLowerCase().includes('nitin')) ? "Vice Chancellor's Office" : (displayAssignee?.name || 'Unassigned')}
+                  </span>
+                  {displayAssignee?.universityId && (
+                    <span className="tc-assignee-id">
+                      ({displayAssignee.universityId})
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Task Created Date */}
+            {task.createdAt && (
+              <div className="tc-created-date" title={`Created on: ${new Date(task.createdAt).toLocaleString()}`}>
+                <Clock size={12} />
+                <span>Created: {formatDateDDMMYYYY(task.createdAt)}</span>
+              </div>
+            )}
+
+            {/* Deadline */}
+            <div className={`tc-deadline ${isOverdue ? 'overdue' : ''}`} style={{ color: isOverdue ? '#dc2626' : urgencyColor }}>
+              {isCompleted ? <CheckCircle2 size={13} /> : <Calendar size={13} className={isOverdue ? "text-red-500" : ""} />}
+              <span>{formatDeadline(task.deadline)}</span>
+            </div>
+
+            {completionTimeline && isExpanded && (
+              <div className="tc-completion-timeline" style={{ color: completionTimeline.color }}>
+                {completionTimeline.icon} {completionTimeline.text}
+              </div>
+            )}
+          </div>
+
+          <div className="tc-footer-right">
+            {/* Quick Start Button for Assignee */}
+            {isAssigned && task.status === 'pending' && (
+              <button
+                type="button"
+                className="tc-start-btn"
+                title="Start working on this task (Move to In Progress)"
+                onClick={handleQuickStartTask}
+                disabled={isStartingTask}
+              >
+                {isStartingTask ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} fill="currentColor" />}
+                <span>Start</span>
+              </button>
+            )}
+
+            {isAssigned && task.status === 'rejected' && (
+              <button
+                type="button"
+                className="tc-start-btn restart"
+                title="Restart working on this task"
+                onClick={handleQuickStartTask}
+                disabled={isStartingTask}
+              >
+                {isStartingTask ? <Loader2 size={12} className="animate-spin" /> : <Play size={11} fill="currentColor" />}
+                <span>Restart</span>
+              </button>
+            )}
+
+            {isAssigned && (task.status === 'in_progress' || task.status === 'completed') && (
+              <button
+                type="button"
+                className="tc-submit-btn"
+                title="Open task to review and submit"
+                onClick={(e) => {
+                  e.stopPropagation();
                   onClick(task);
-                }
-              }}
-            >
-              <Edit2 size={12} />
-              <span>Edit</span>
-            </button>
-          )}
+                }}
+              >
+                <CheckCircle2 size={11} />
+                <span>Submit</span>
+              </button>
+            )}
 
-          {/* Delete Button (Creator or Super Admin) */}
-          {canDelete && (
-            <button 
-              type="button"
-              className="tc-delete-btn"
-              title="Delete this task (Creator or Super Admin)"
-              onClick={handleDeleteTask}
-              disabled={isDeleting}
-            >
-              {isDeleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
-              <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
-            </button>
-          )}
+            {/* Edit Button (Creator or Super Admin) */}
+            {canEdit && (
+              <button
+                type="button"
+                className="tc-edit-btn"
+                title="Edit Task Details"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onEdit) {
+                    onEdit(task);
+                  } else {
+                    onClick(task);
+                  }
+                }}
+              >
+                <Edit2 size={12} />
+                <span>Edit</span>
+              </button>
+            )}
 
-          {/* Chat Button */}
-          {onOpenChat && (
-            <button 
+            {/* Delete Button (Creator or Super Admin) */}
+            {canDelete && (
+              <button
+                type="button"
+                className="tc-delete-btn"
+                title="Delete this task (Creator or Super Admin)"
+                onClick={handleDeleteTask}
+                disabled={isDeleting}
+              >
+                {isDeleting ? <Loader2 size={13} className="animate-spin" /> : <Trash2 size={13} />}
+                <span>{isDeleting ? 'Deleting...' : 'Delete'}</span>
+              </button>
+            )}
+
+            {/* Chat Button */}
+            {onOpenChat && (
+              <button
+                type="button"
+                className={`tc-chat-btn ${hasUnread ? 'has-unread' : ''}`}
+                title="Open Task Discussion / Chat"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenChat(task);
+                }}
+              >
+                <MessageSquare size={13} />
+                <span>Chat</span>
+                {commentCount > 0 && <span className="tc-chat-count">{commentCount}</span>}
+                {hasUnread && <span className="tc-unread-dot" />}
+              </button>
+            )}
+
+            {/* Expand / Collapse Button */}
+            <button
               type="button"
-              className={`tc-chat-btn ${hasUnread ? 'has-unread' : ''}`}
-              title="Open Task Discussion / Chat"
+              className={`tc-expand-btn ${isExpanded ? 'active' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
-                onOpenChat(task);
+                setIsExpanded(!isExpanded);
               }}
+              aria-label={isExpanded ? "Collapse task details" : "Expand task details"}
+              title={isExpanded ? "Collapse details" : "Expand details"}
             >
-              <MessageSquare size={13} />
-              <span>Chat</span>
-              {commentCount > 0 && <span className="tc-chat-count">{commentCount}</span>}
-              {hasUnread && <span className="tc-unread-dot" />}
+              <span>{isExpanded ? 'Less' : 'Details'}</span>
+              {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
             </button>
-          )}
-
-          {/* Expand / Collapse Button */}
-          <button 
-            type="button"
-            className={`tc-expand-btn ${isExpanded ? 'active' : ''}`}
-            onClick={(e) => {
-              e.stopPropagation();
-              setIsExpanded(!isExpanded);
-            }}
-            aria-label={isExpanded ? "Collapse task details" : "Expand task details"}
-            title={isExpanded ? "Collapse details" : "Expand details"}
-          >
-            <span>{isExpanded ? 'Less' : 'Details'}</span>
-            {isExpanded ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
-          </button>
+          </div>
         </div>
       </div>
-    </div>
 
-    {/* In-App Verification Modal to Delete Task */}
-    <ConfirmDeleteModal 
-      isOpen={showDeleteConfirm}
-      taskId={task.taskId}
-      taskTitle={task.title}
-      subtaskCount={task.subtasks?.length || subtasksList.length || 0}
-      isDeleting={isDeleting}
-      onConfirm={handleConfirmDelete}
-      onCancel={() => setShowDeleteConfirm(false)}
-    />
-  </div>
+      {/* In-App Verification Modal to Delete Task */}
+      <ConfirmDeleteModal
+        isOpen={showDeleteConfirm}
+        taskId={task.taskId}
+        taskTitle={task.title}
+        subtaskCount={task.subtasks?.length || subtasksList.length || 0}
+        isDeleting={isDeleting}
+        onConfirm={handleConfirmDelete}
+        onCancel={() => setShowDeleteConfirm(false)}
+      />
+    </div>
   );
 };
 

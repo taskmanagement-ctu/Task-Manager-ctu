@@ -38,13 +38,19 @@ const TasksPage: React.FC = () => {
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const abortControllerRef = useRef<AbortController | null>(null);
   const latestRequestIdRef = useRef(0);
-  const [statusFilter, setStatusFilter] = useState('All');
-  const [priorityFilter, setPriorityFilter] = useState('All'); // Color/Priority filter
-  const [schoolFilter, setSchoolFilter] = useState('All');     // Department/School filter
+  const [statusFilter, setStatusFilter] = useState<string>(
+    () => searchParams.get('status') || 'All'
+  );
+  const [priorityFilter, setPriorityFilter] = useState<string>(
+    () => searchParams.get('priority') || 'All'
+  ); // Color/Priority filter
+  const [schoolFilter, setSchoolFilter] = useState<string>(
+    () => searchParams.get('department') || 'All'
+  ); // Department/School filter
   const [taskTypeFilter, setTaskTypeFilter] = useState('All');
   const [teamOnlyFilter, setTeamOnlyFilter] = useState(false); // Super Admin Team Tasks toggle
   const [delegatedAdminOnlyFilter, setDelegatedAdminOnlyFilter] = useState<boolean>(
-    searchParams.get('delegatedAdminOnly') === 'true'
+    () => searchParams.get('delegatedAdminOnly') === 'true'
   );
   
   // View & Mobile Filter Controls
@@ -82,7 +88,55 @@ const TasksPage: React.FC = () => {
   // Modals & Views
   const [selectedTask, setSelectedTask] = useState<any | null>(null);
   const [chatTask, setChatTask] = useState<any | null>(null);
-  const [isCreatingTask, setIsCreatingTask] = useState(false);
+  const [isCreatingTask, setIsCreatingTask] = useState<boolean>(
+    () => searchParams.get('create') === 'true'
+  );
+  const syncedUrlFiltersRef = useRef({
+    status: searchParams.get('status') || 'All',
+    priority: searchParams.get('priority') || 'All',
+    department: searchParams.get('department') || 'All',
+    delegatedAdminOnly: searchParams.get('delegatedAdminOnly') === 'true',
+  });
+
+  useEffect(() => {
+    const nextStatus = searchParams.get('status') || 'All';
+    const nextPriority = searchParams.get('priority') || 'All';
+    const nextDept = searchParams.get('department') || 'All';
+    const nextDelegated = searchParams.get('delegatedAdminOnly') === 'true';
+    const shouldCreate = searchParams.get('create') === 'true';
+
+    const prev = syncedUrlFiltersRef.current;
+    if (nextStatus !== prev.status) {
+      setStatusFilter(nextStatus);
+      setPage(1);
+    }
+    if (nextPriority !== prev.priority) {
+      setPriorityFilter(nextPriority);
+      setPage(1);
+    }
+    if (nextDept !== prev.department) {
+      setSchoolFilter(nextDept);
+      setPage(1);
+    }
+    if (nextDelegated !== prev.delegatedAdminOnly) {
+      setDelegatedAdminOnlyFilter(nextDelegated);
+      if (nextDelegated) setTeamOnlyFilter(false);
+      setPage(1);
+    }
+    syncedUrlFiltersRef.current = {
+      status: nextStatus,
+      priority: nextPriority,
+      department: nextDept,
+      delegatedAdminOnly: nextDelegated,
+    };
+
+    if (shouldCreate) {
+      setIsCreatingTask(true);
+      const nextParams = new URLSearchParams(searchParams);
+      nextParams.delete('create');
+      setSearchParams(nextParams, { replace: true });
+    }
+  }, [searchParams]);
   const [creatingSubtaskFor, setCreatingSubtaskFor] = useState<string | null>(null);
   const [isExporting, setIsExporting] = useState(false);
   const [openEditOnSelect, setOpenEditOnSelect] = useState(false);
@@ -92,18 +146,113 @@ const TasksPage: React.FC = () => {
       setIsExporting(true);
       let dataToExport = tasks;
       try {
-        const fullRes = await api.getTasks({
+        const commonParams = {
           limit: 2000,
           search,
           status: statusFilter !== 'All' ? statusFilter : undefined,
-          taskType: taskTypeFilter !== 'All' ? taskTypeFilter : undefined,
           department: (!teamOnlyFilter && schoolFilter !== 'All') ? schoolFilter : undefined,
           teamOnly: teamOnlyFilter ? 'true' : undefined,
           delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
+          overdue: priorityFilter === 'OVERDUE' ? 'true' : undefined,
           sortBy: 'createdAt_desc',
-        });
-        if (fullRes.data?.tasks && fullRes.data.tasks.length > 0) {
-          dataToExport = fullRes.data.tasks;
+        };
+
+        if (taskTypeFilter === 'All') {
+          const [fullRes, subRes] = await Promise.all([
+            api.getTasks({ ...commonParams }),
+            api.getTasks({ ...commonParams, taskType: 'subtask' }).catch(() => ({ data: { tasks: [] } })),
+          ]);
+
+          const topTasks = fullRes.data?.tasks || [];
+          const explicitSubtasks = subRes.data?.tasks || [];
+
+          const seenIds = new Set<string>();
+          const mainTasks: any[] = [];
+          const subtasksByParent = new Map<string, any[]>();
+          const allSubtasks: any[] = [];
+
+          const registerSubtask = (st: any, fallbackParent?: any) => {
+            const id = String(st._id || st.id || '');
+            if (!id || seenIds.has(id)) return;
+            seenIds.add(id);
+
+            const normalized =
+              !st.parentTaskId?.taskId && fallbackParent
+                ? { ...st, parentTaskId: { _id: fallbackParent._id, taskId: fallbackParent.taskId, title: fallbackParent.title } }
+                : st;
+
+            allSubtasks.push(normalized);
+            const pId = String(normalized.parentTaskId?._id || normalized.parentTaskId || '');
+            if (pId) {
+              if (!subtasksByParent.has(pId)) subtasksByParent.set(pId, []);
+              subtasksByParent.get(pId)!.push(normalized);
+            }
+          };
+
+          topTasks.forEach((t: any) => {
+            if (!t.isSubtask) {
+              const id = String(t._id || t.id || '');
+              if (id && !seenIds.has(id)) {
+                seenIds.add(id);
+                mainTasks.push(t);
+              }
+            }
+          });
+
+          // Prefer backend-filtered subtasks first so active status/department/search filters are respected
+          explicitSubtasks.forEach((st: any) => registerSubtask(st));
+          topTasks.forEach((t: any) => {
+            if (t.isSubtask) {
+              registerSubtask(t);
+            } else if (
+              statusFilter === 'All' &&
+              schoolFilter === 'All' &&
+              !search.trim() &&
+              Array.isArray(t.subtasks)
+            ) {
+              t.subtasks.forEach((st: any) => registerSubtask(st, t));
+            }
+          });
+
+          const combined: any[] = [];
+          const addedCombined = new Set<string>();
+
+          mainTasks.forEach((mt: any) => {
+            const mtId = String(mt._id || mt.id || '');
+            if (!addedCombined.has(mtId)) {
+              addedCombined.add(mtId);
+              combined.push(mt);
+            }
+            const children = subtasksByParent.get(mtId) || [];
+            children.forEach((st: any) => {
+              const stId = String(st._id || st.id || '');
+              if (!addedCombined.has(stId)) {
+                addedCombined.add(stId);
+                combined.push(st);
+              }
+            });
+          });
+
+          // Append any remaining subtasks whose parent main task was filtered out
+          allSubtasks.forEach((st: any) => {
+            const stId = String(st._id || st.id || '');
+            if (!addedCombined.has(stId)) {
+              addedCombined.add(stId);
+              combined.push(st);
+            }
+          });
+
+          if (combined.length > 0) {
+            dataToExport = combined;
+          }
+        } else {
+          const fullRes = await api.getTasks({
+            ...commonParams,
+            taskType: taskTypeFilter,
+          });
+          if (fullRes.data?.tasks && fullRes.data.tasks.length > 0) {
+            dataToExport = fullRes.data.tasks;
+          }
         }
       } catch (err) {
         console.warn('Could not fetch all tasks for export, falling back to current page', err);
@@ -156,6 +305,7 @@ const TasksPage: React.FC = () => {
         department: (!teamOnlyFilter && schoolFilter !== 'All') ? schoolFilter : undefined,
         teamOnly: teamOnlyFilter ? 'true' : undefined,
         delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
+        overdue: priorityFilter === 'OVERDUE' ? 'true' : undefined,
         sortBy: 'createdAt_desc',
         signal: controller.signal,
       });
@@ -258,11 +408,13 @@ const TasksPage: React.FC = () => {
     }
   }, [user]);
 
+  const isOverduePriorityFilter = priorityFilter === 'OVERDUE';
+
   useEffect(() => {
     if (user && !isCreatingTask) {
       loadTasks();
     }
-  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, user, debouncedSearch, isCreatingTask]);
+  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, isOverduePriorityFilter, user, debouncedSearch, isCreatingTask]);
 
   // Handle openTask / openChat from notification popup click
   useEffect(() => {
@@ -305,8 +457,8 @@ const TasksPage: React.FC = () => {
   const getFilteredAndSortedTasks = () => {
     let filtered = [...tasks];
 
-    // Priority/Color filter (client-side based on urgency calculation)
-    if (priorityFilter !== 'All') {
+    // Priority/Color filter ('OVERDUE' is filtered server-side via overdue=true)
+    if (priorityFilter !== 'All' && priorityFilter !== 'OVERDUE') {
       filtered = filtered.filter(t => {
         const urgency = calculateUrgency(t);
         return urgency === priorityFilter;
@@ -620,6 +772,8 @@ const TasksPage: React.FC = () => {
               <option value="pending">Pending</option>
               <option value="in_progress">In Progress</option>
               <option value="submitted_for_review">In Review</option>
+              <option value="overdue">Overdue</option>
+              <option value="completed,approved">Completed &amp; Approved</option>
               <option value="completed">Completed</option>
               <option value="approved">Approved</option>
               <option value="rejected">Rejected</option>

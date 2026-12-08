@@ -357,6 +357,243 @@ export const createTask = async (req: Request, res: Response) => {
   }
 };
 
+const COMPLETED_TASK_STATUSES = ['completed', 'approved'];
+
+const populateTaskQuery = (taskQuery: any) =>
+  taskQuery
+    .populate('createdBy', 'name role universityId email department')
+    .populate('assignedTo', 'name role department universityId email')
+    .populate('delegatedTo', 'name role department universityId email')
+    .populate('coAssignees', 'name role department universityId email')
+    .populate('ratedBy', 'name role universityId')
+    .populate('ratedUser', 'name role department universityId')
+    .populate('parentTaskId', 'taskId title')
+    .populate('extensionRequest.requestedBy', 'name role department universityId email')
+    .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
+    .populate('extensionRequest.decidedBy', 'name role department universityId email');
+
+const appendAndCondition = (query: any, condition: any) => {
+  if (query.$and) {
+    query.$and.push(condition);
+  } else if (query.$or) {
+    query.$and = [{ $or: query.$or }, condition];
+    delete query.$or;
+  } else {
+    Object.assign(query, condition);
+  }
+};
+
+const assembleSubtasksForTasks = async (tasks: any[]) => {
+  if (!tasks.length) return [];
+  const taskIds = tasks.map(t => t._id);
+  const subtaskDocs = await Task.find({ parentTaskId: { $in: taskIds }, isSubtask: true })
+    .populate('createdBy', 'name role universityId email department')
+    .populate('assignedTo', 'name role department universityId email')
+    .populate('delegatedTo', 'name role department universityId email')
+    .populate('coAssignees', 'name role department universityId email')
+    .sort({ createdAt: 1 });
+
+  const subtaskMap: { [key: string]: any[] } = {};
+  for (const st of subtaskDocs) {
+    const pId = st.parentTaskId ? st.parentTaskId.toString() : '';
+    if (pId) {
+      if (!subtaskMap[pId]) subtaskMap[pId] = [];
+      subtaskMap[pId].push(st);
+    }
+  }
+
+  return tasks.map(t => {
+    const obj: any = t.toObject ? t.toObject() : t;
+    const stList = subtaskMap[obj._id.toString()] || [];
+    obj.subtasks = stList;
+    obj.subtaskCount = stList.length;
+    obj.hasSubtasks = stList.length > 0;
+    return obj;
+  });
+};
+
+const buildSuperAdminVisibility = async (
+  user: any,
+  options: { teamOnly?: boolean; delegatedAdminOnly?: boolean } = {}
+) => {
+  const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
+  const myStaffIds = myStaffAssignments.map(a => a.staffId);
+  const isPrimarySuperAdmin = user.universityId === PRIMARY_SUPER_ADMIN_ID;
+
+  // Find all delegated super admins (super admins other than 10001)
+  const otherSuperAdmins = await User.find({
+    role: 'super_admin',
+    universityId: { $ne: PRIMARY_SUPER_ADMIN_ID },
+  }).select('_id');
+  const otherSuperAdminIds = otherSuperAdmins.map(u => u._id);
+
+  let visibilityCond: any;
+
+  if (options.delegatedAdminOnly) {
+    visibilityCond = { createdBy: { $in: otherSuperAdminIds } };
+  } else if (options.teamOnly) {
+    visibilityCond = {
+      $or: [
+        { assignedTo: { $in: myStaffIds } },
+        { delegatedTo: { $in: myStaffIds } },
+        { coAssignees: { $in: myStaffIds } },
+        { createdBy: user._id, assignedTo: { $in: myStaffIds } }
+      ]
+    };
+  } else {
+    visibilityCond = {
+      $or: [
+        { createdBy: user._id },
+        ...(isPrimarySuperAdmin ? [{ createdBy: { $in: otherSuperAdminIds } }] : []),
+        { assignedTo: user._id },
+        { delegatedTo: user._id },
+        { coAssignees: user._id },
+        { assignedTo: { $in: myStaffIds } },
+        { delegatedTo: { $in: myStaffIds } },
+        { coAssignees: { $in: myStaffIds } },
+        { reviewStage: 'super_admin' },
+        { currentReviewer: user._id }
+      ]
+    };
+  }
+
+  return { visibilityCond, myStaffIds, otherSuperAdminIds, isPrimarySuperAdmin };
+};
+
+// GET /api/tasks/dashboard-stats
+export const getSuperAdminDashboardStats = async (req: Request, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || user.role !== 'super_admin') {
+      return res.status(403).json({ success: false, message: 'Forbidden. Super Admin access required.' });
+    }
+
+    const { visibilityCond, otherSuperAdminIds, isPrimarySuperAdmin } = await buildSuperAdminVisibility(user);
+    const now = new Date();
+    const delegatedBase = { createdBy: { $in: otherSuperAdminIds } };
+
+    const [
+      allVisibleSlim,
+      pendingDeadlineRequests,
+      recentTasksRaw,
+      delegatedCountsAndTasks
+    ] = await Promise.all([
+      Task.find(visibilityCond)
+        .select('status deadline assignedTo delegatedTo')
+        .populate('assignedTo', 'department')
+        .populate('delegatedTo', 'department')
+        .lean(),
+      Task.countDocuments({
+        extensionRequest: { $ne: null },
+        'extensionRequest.status': { $in: ['pending', 'endorsed'] }
+      }),
+      populateTaskQuery(Task.find(visibilityCond).sort({ createdAt: -1 }).limit(40)),
+      isPrimarySuperAdmin
+        ? Promise.all([
+            Task.countDocuments(delegatedBase),
+            Task.countDocuments({ ...delegatedBase, status: 'pending' }),
+            Task.countDocuments({ ...delegatedBase, status: 'submitted_for_review' }),
+            populateTaskQuery(Task.find(delegatedBase).sort({ createdAt: -1 }).limit(30))
+          ])
+        : Promise.resolve([0, 0, 0, [] as any[]] as const)
+    ]);
+
+    const metrics = {
+      total: allVisibleSlim.length,
+      pending: 0,
+      inProgress: 0,
+      inReview: 0,
+      completed: 0,
+      rejected: 0,
+      overdue: 0
+    };
+
+    const schoolMap = new Map<
+      string,
+      { department: string; total: number; active: number; pending: number; inProgress: number; inReview: number; completed: number; overdue: number }
+    >();
+
+    for (const task of allVisibleSlim as any[]) {
+      const status = task.status;
+      const isCompleted = COMPLETED_TASK_STATUSES.includes(status);
+      const isOverdue = !isCompleted && Boolean(task.deadline) && new Date(task.deadline) < now;
+
+      if (status === 'pending') metrics.pending += 1;
+      else if (status === 'in_progress') metrics.inProgress += 1;
+      else if (status === 'submitted_for_review') metrics.inReview += 1;
+      else if (isCompleted) metrics.completed += 1;
+      else if (status === 'rejected') metrics.rejected += 1;
+
+      if (isOverdue) metrics.overdue += 1;
+
+      const dept = (task.assignedTo?.department || task.delegatedTo?.department || '').trim();
+      if (!dept || dept === 'Unassigned') continue;
+
+      if (!schoolMap.has(dept)) {
+        schoolMap.set(dept, {
+          department: dept,
+          total: 0,
+          active: 0,
+          pending: 0,
+          inProgress: 0,
+          inReview: 0,
+          completed: 0,
+          overdue: 0
+        });
+      }
+
+      const entry = schoolMap.get(dept)!;
+      entry.total += 1;
+      if (isCompleted) {
+        entry.completed += 1;
+      } else {
+        entry.active += 1;
+        if (status === 'pending') entry.pending += 1;
+        else if (status === 'in_progress') entry.inProgress += 1;
+        else if (status === 'submitted_for_review') entry.inReview += 1;
+        if (isOverdue) entry.overdue += 1;
+      }
+    }
+
+    const schoolsNeedingAttention = Array.from(schoolMap.values())
+      .filter(s => s.active > 0 || s.overdue > 0)
+      .sort((a, b) => {
+        if (b.overdue !== a.overdue) return b.overdue - a.overdue;
+        if (b.active !== a.active) return b.active - a.active;
+        return a.department.localeCompare(b.department);
+      })
+      .slice(0, 5);
+
+    const [delAll, delPending, delInReview, delTasksRaw] = delegatedCountsAndTasks;
+    const [recentTasks, delegatedTasks] = await Promise.all([
+      assembleSubtasksForTasks(recentTasksRaw),
+      isPrimarySuperAdmin ? assembleSubtasksForTasks(delTasksRaw as any[]) : Promise.resolve([])
+    ]);
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        metrics,
+        pendingDeadlineRequests,
+        schoolsNeedingAttention,
+        recentTasks,
+        delegatedOversight: {
+          enabled: isPrimarySuperAdmin,
+          counts: {
+            all: delAll,
+            pending: delPending,
+            inReview: delInReview
+          },
+          tasks: delegatedTasks
+        }
+      }
+    });
+  } catch (error) {
+    console.error('Error fetching super admin dashboard stats:', error);
+    return res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 // GET /api/tasks
 export const getTasks = async (req: Request, res: Response) => {
   try {
@@ -371,6 +608,7 @@ export const getTasks = async (req: Request, res: Response) => {
     const taskType = req.query.taskType as string; // 'All', 'main', 'subtask'
     const sortBy = req.query.sortBy as string;
     const department = req.query.department as string;
+    const overdue = req.query.overdue as string;
 
     const query: any = {};
     const user = req.user;
@@ -399,64 +637,9 @@ export const getTasks = async (req: Request, res: Response) => {
         { currentReviewer: user._id }
       ];
     } else if (user.role === 'super_admin') {
-      const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
-      const myStaffIds = myStaffAssignments.map(a => a.staffId);
       const teamOnly = req.query.teamOnly === 'true';
-      const isPrimarySuperAdmin = user.universityId === PRIMARY_SUPER_ADMIN_ID;
       const delegatedAdminOnly = req.query.delegatedAdminOnly === 'true';
-
-      // Find all delegated super admins (super admins other than 10001)
-      const otherSuperAdmins = await User.find({
-        role: 'super_admin',
-        universityId: { $ne: PRIMARY_SUPER_ADMIN_ID },
-      }).select('_id');
-      const otherSuperAdminIds = otherSuperAdmins.map(u => u._id);
-
-      let visibilityCond: any;
-
-      if (delegatedAdminOnly) {
-        visibilityCond = { createdBy: { $in: otherSuperAdminIds } };
-      } else if (teamOnly) {
-        visibilityCond = {
-          $or: [
-            { assignedTo: { $in: myStaffIds } },
-            { delegatedTo: { $in: myStaffIds } },
-            { coAssignees: { $in: myStaffIds } },
-            { createdBy: user._id, assignedTo: { $in: myStaffIds } }
-          ]
-        };
-      } else if (isPrimarySuperAdmin) {
-        // 10001 can see their own tasks, all tasks made by other super admins, tasks assigned to them or their staff, and review items
-        visibilityCond = {
-          $or: [
-            { createdBy: user._id },
-            { createdBy: { $in: otherSuperAdminIds } },
-            { assignedTo: user._id },
-            { delegatedTo: user._id },
-            { coAssignees: user._id },
-            { assignedTo: { $in: myStaffIds } },
-            { delegatedTo: { $in: myStaffIds } },
-            { coAssignees: { $in: myStaffIds } },
-            { reviewStage: 'super_admin' },
-            { currentReviewer: user._id }
-          ]
-        };
-      } else {
-        // Super admin sees tasks they created, tasks assigned/delegated to them or their team staff, or submitted for review
-        visibilityCond = {
-          $or: [
-            { createdBy: user._id },
-            { assignedTo: user._id },
-            { delegatedTo: user._id },
-            { coAssignees: user._id },
-            { assignedTo: { $in: myStaffIds } },
-            { delegatedTo: { $in: myStaffIds } },
-            { coAssignees: { $in: myStaffIds } },
-            { reviewStage: 'super_admin' },
-            { currentReviewer: user._id }
-          ]
-        };
-      }
+      const { visibilityCond } = await buildSuperAdminVisibility(user, { teamOnly, delegatedAdminOnly });
 
       const hasSearch = Boolean(typeof search === 'string' && search.trim());
       if (hasSearch || taskType === 'subtask') {
@@ -479,7 +662,22 @@ export const getTasks = async (req: Request, res: Response) => {
 
     // Filters
     if (status && status !== 'All') {
-      query.status = status;
+      if (status === 'overdue') {
+        appendAndCondition(query, {
+          status: { $nin: COMPLETED_TASK_STATUSES },
+          deadline: { $lt: new Date() }
+        });
+      } else {
+        const statusList = status.split(',').map(s => s.trim()).filter(Boolean);
+        query.status = statusList.length > 1 ? { $in: statusList } : statusList[0];
+      }
+    }
+
+    if (overdue === 'true' && status !== 'overdue') {
+      appendAndCondition(query, {
+        status: { $nin: COMPLETED_TASK_STATUSES },
+        deadline: { $lt: new Date() }
+      });
     }
     
     if (workflow && workflow !== 'All') {
@@ -506,12 +704,7 @@ export const getTasks = async (req: Request, res: Response) => {
         query.delegatedTo = null;
       } else if (assignee !== 'All') {
         const assigneeCond = { $or: [{ assignedTo: assignee }, { delegatedTo: assignee }] };
-        if (query.$or) {
-          query.$and = [{ $or: query.$or }, assigneeCond];
-          delete query.$or;
-        } else {
-          Object.assign(query, assigneeCond);
-        }
+        appendAndCondition(query, assigneeCond);
       }
     }
 
@@ -524,14 +717,7 @@ export const getTasks = async (req: Request, res: Response) => {
           { delegatedTo: { $in: deptUserIds } }
         ]
       };
-      if (query.$and) {
-        query.$and.push(deptCond);
-      } else if (query.$or) {
-        query.$and = [{ $or: query.$or }, deptCond];
-        delete query.$or;
-      } else {
-        Object.assign(query, deptCond);
-      }
+      appendAndCondition(query, deptCond);
     }
 
     // Search
@@ -559,14 +745,7 @@ export const getTasks = async (req: Request, res: Response) => {
         searchCond.$or.push({ delegatedTo: { $in: matchingUserIds } });
       }
       
-      if (query.$and) {
-        query.$and.push(searchCond);
-      } else if (query.$or) {
-        query.$and = [{ $or: query.$or }, searchCond];
-        delete query.$or;
-      } else {
-        Object.assign(query, searchCond);
-      }
+      appendAndCondition(query, searchCond);
     }
 
     const total = await Task.countDocuments(query);
@@ -584,33 +763,26 @@ export const getTasks = async (req: Request, res: Response) => {
         ? { completedAt: -1, updatedAt: -1, createdAt: -1 }
         : sortObj;
 
-    const populateTaskQuery = (taskQuery: any) =>
-      taskQuery
-        .populate('createdBy', 'name role universityId email department')
-        .populate('assignedTo', 'name role department universityId email')
-        .populate('delegatedTo', 'name role department universityId email')
-        .populate('coAssignees', 'name role department universityId email')
-        .populate('ratedBy', 'name role universityId')
-        .populate('ratedUser', 'name role department universityId')
-        .populate('parentTaskId', 'taskId title')
-        .populate('extensionRequest.requestedBy', 'name role department universityId email')
-        .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
-        .populate('extensionRequest.decidedBy', 'name role department universityId email');
-
-    const COMPLETED_STATUSES = ['completed', 'approved'];
-
     // Fetch tasks globally ordered with all incomplete tasks first and all completed tasks on the last page(s)
     const fetchBucketedTasks = async (baseQuery: any, skipCount: number, takeCount: number) => {
       if (takeCount <= 0) return [];
       if (query.status) {
-        const activeSort = COMPLETED_STATUSES.includes(query.status) ? completedSortObj : sortObj;
+        const requestedStatuses = Array.isArray((query.status as any)?.$in)
+          ? (query.status as any).$in
+          : typeof query.status === 'string'
+            ? [query.status]
+            : [];
+        const isAllCompletedStatus =
+          requestedStatuses.length > 0 &&
+          requestedStatuses.every((s: string) => COMPLETED_TASK_STATUSES.includes(s));
+        const activeSort = isAllCompletedStatus ? completedSortObj : sortObj;
         return populateTaskQuery(
           Task.find(baseQuery).sort(activeSort).skip(skipCount).limit(takeCount)
         );
       }
 
-      const incompleteQuery = { $and: [baseQuery, { status: { $nin: COMPLETED_STATUSES } }] };
-      const completedQuery = { $and: [baseQuery, { status: { $in: COMPLETED_STATUSES } }] };
+      const incompleteQuery = { $and: [baseQuery, { status: { $nin: COMPLETED_TASK_STATUSES } }] };
+      const completedQuery = { $and: [baseQuery, { status: { $in: COMPLETED_TASK_STATUSES } }] };
 
       const incompleteCount = await Task.countDocuments(incompleteQuery);
 
@@ -680,31 +852,7 @@ export const getTasks = async (req: Request, res: Response) => {
     }
 
     // Assemble subtasks for each task into a deck
-    const taskIds = tasks.map(t => t._id);
-    const subtaskDocs = await Task.find({ parentTaskId: { $in: taskIds }, isSubtask: true })
-      .populate('createdBy', 'name role universityId email department')
-      .populate('assignedTo', 'name role department universityId email')
-      .populate('delegatedTo', 'name role department universityId email')
-      .populate('coAssignees', 'name role department universityId email')
-      .sort({ createdAt: 1 });
-
-    const subtaskMap: { [key: string]: any[] } = {};
-    for (const st of subtaskDocs) {
-      const pId = st.parentTaskId ? st.parentTaskId.toString() : '';
-      if (pId) {
-        if (!subtaskMap[pId]) subtaskMap[pId] = [];
-        subtaskMap[pId].push(st);
-      }
-    }
-
-    const assembledTasks = tasks.map(t => {
-      const obj: any = t.toObject ? t.toObject() : t;
-      const stList = subtaskMap[obj._id.toString()] || [];
-      obj.subtasks = stList;
-      obj.subtaskCount = stList.length;
-      obj.hasSubtasks = stList.length > 0;
-      return obj;
-    });
+    const assembledTasks = await assembleSubtasksForTasks(tasks);
 
     return res.status(200).json({
       success: true,

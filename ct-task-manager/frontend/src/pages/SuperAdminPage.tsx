@@ -1,451 +1,838 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { 
-  Users as UsersIcon, 
+import {
+  Plus,
+  ClipboardCheck,
+  CalendarClock,
   ClipboardList,
   Clock,
-  CheckCircle,
+  CheckCircle2,
   AlertTriangle,
   Filter,
   ChevronDown,
   ShieldAlert,
+  ArrowRight,
+  Building2,
   Layers
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
-import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor } from '../utils/taskUrgency';
+import { calculateUrgency, getUrgencyColor } from '../utils/taskUrgency';
 import TaskModal from '../components/TaskModal';
 import TaskChatDrawer from '../components/TaskChatDrawer';
 import './SuperAdminDashboard.css';
 
-const SuperAdminPage = () => {
+interface DashboardMetrics {
+  total: number;
+  pending: number;
+  inProgress: number;
+  inReview: number;
+  completed: number;
+  rejected: number;
+  overdue: number;
+}
+
+interface SchoolAttentionItem {
+  department: string;
+  total: number;
+  active: number;
+  pending: number;
+  inProgress: number;
+  inReview: number;
+  completed: number;
+  overdue: number;
+}
+
+const DEFAULT_METRICS: DashboardMetrics = {
+  total: 0,
+  pending: 0,
+  inProgress: 0,
+  inReview: 0,
+  completed: 0,
+  rejected: 0,
+  overdue: 0
+};
+
+const formatStatusLabel = (status?: string) => {
+  switch (status) {
+    case 'submitted_for_review':
+      return 'In Review';
+    case 'in_progress':
+      return 'In Progress';
+    case 'pending':
+      return 'Pending';
+    case 'completed':
+      return 'Completed';
+    case 'approved':
+      return 'Approved';
+    case 'rejected':
+      return 'Rejected';
+    default:
+      return (status || 'Pending').replace(/_/g, ' ');
+  }
+};
+
+const formatDateTime = (dateString?: string) => {
+  if (!dateString) return '—';
+  const d = new Date(dateString);
+  if (isNaN(d.getTime())) return '—';
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  const hours = String(d.getHours()).padStart(2, '0');
+  const mins = String(d.getMinutes()).padStart(2, '0');
+  return `${day}/${month}/${year}, ${hours}:${mins}`;
+};
+
+const formatShortDate = (dateString?: string) => {
+  if (!dateString) return '—';
+  const d = new Date(dateString);
+  if (isNaN(d.getTime())) return '—';
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  return `${day}/${month}/${year}`;
+};
+
+const getStatusBadgeClass = (status?: string) => {
+  switch (status) {
+    case 'completed':
+    case 'approved':
+      return 'approved';
+    case 'rejected':
+      return 'rejected';
+    case 'submitted_for_review':
+      return 'inreview';
+    case 'in_progress':
+      return 'inprogress';
+    default:
+      return 'pending';
+  }
+};
+
+const SuperAdminPage: React.FC = () => {
   const navigate = useNavigate();
   const { currentUser } = useAuth();
+
+  const [metrics, setMetrics] = useState<DashboardMetrics>(DEFAULT_METRICS);
+  const [pendingDeadlineRequests, setPendingDeadlineRequests] = useState(0);
+  const [schoolsAttention, setSchoolsAttention] = useState<SchoolAttentionItem[]>([]);
+  const [recentTasks, setRecentTasks] = useState<any[]>([]);
+  const [delegatedEnabled, setDelegatedEnabled] = useState(false);
+  const [delegatedCounts, setDelegatedCounts] = useState({ all: 0, pending: 0, inReview: 0 });
+  const [delegatedTasks, setDelegatedTasks] = useState<any[]>([]);
+  const [delegatedFallbackTasks, setDelegatedFallbackTasks] = useState<Record<string, any[]>>({});
+  const [delegatedTab, setDelegatedTab] = useState<'all' | 'pending' | 'submitted_for_review'>('all');
+
+  const [loading, setLoading] = useState(true);
+  const [departments, setDepartments] = useState<any[]>([]);
+  const [selectedDept, setSelectedDept] = useState<string>('All');
+  const [isDeptDropdownOpen, setIsDeptDropdownOpen] = useState(false);
+  const deptDropdownRef = useRef<HTMLDivElement>(null);
 
   const [selectedTask, setSelectedTask] = useState<any | null>(null);
   const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
   const [chatTask, setChatTask] = useState<any | null>(null);
 
-  const [taskMetrics, setTaskMetrics] = useState({
-    total: 0,
-    pending: 0,
-    completed: 0,
-    overdue: 0 // Cannot fetch overdue easily without endpoint
-  });
+  const loadDashboard = useCallback(async () => {
+    try {
+      const [statsRes, deptRes] = await Promise.all([
+        api.getSuperAdminDashboardStats(),
+        api.getDepartments().catch(() => ({ success: false, data: { departments: [] } }))
+      ]);
 
-  const [recentTasks, setRecentTasks] = useState<any[]>([]);
-  const [delegatedAdminTasks, setDelegatedAdminTasks] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
+      if (statsRes?.success && statsRes.data) {
+        setMetrics(statsRes.data.metrics || DEFAULT_METRICS);
+        setPendingDeadlineRequests(statsRes.data.pendingDeadlineRequests || 0);
+        setSchoolsAttention(statsRes.data.schoolsNeedingAttention || []);
+        setRecentTasks(statsRes.data.recentTasks || []);
 
-  // Department/School filter
-  const [departments, setDepartments] = useState<any[]>([]);
-  const [selectedDept, setSelectedDept] = useState<string>('All');
-  const [isDeptDropdownOpen, setIsDeptDropdownOpen] = useState(false);
-  const deptDropdownRef = React.useRef<HTMLDivElement>(null);
+        const del = statsRes.data.delegatedOversight;
+        setDelegatedEnabled(Boolean(del?.enabled));
+        setDelegatedCounts(del?.counts || { all: 0, pending: 0, inReview: 0 });
+        setDelegatedTasks(del?.tasks || []);
+        setDelegatedFallbackTasks({});
+      }
 
-  // Close dropdown on outside click
-  React.useEffect(() => {
-    const handleClick = (e: MouseEvent) => {
+      if (deptRes?.success && deptRes.data?.departments) {
+        setDepartments(deptRes.data.departments);
+      }
+    } catch (error) {
+      console.error('Error loading Super Admin dashboard:', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDashboard();
+  }, [loadDashboard]);
+
+  useEffect(() => {
+    const handleExternalUpdate = () => loadDashboard();
+    window.addEventListener('task-review-updated', handleExternalUpdate);
+    window.addEventListener('task-updated', handleExternalUpdate);
+    return () => {
+      window.removeEventListener('task-review-updated', handleExternalUpdate);
+      window.removeEventListener('task-updated', handleExternalUpdate);
+    };
+  }, [loadDashboard]);
+
+  useEffect(() => {
+    if (!isDeptDropdownOpen) return;
+    const handleOutside = (e: MouseEvent) => {
       if (deptDropdownRef.current && !deptDropdownRef.current.contains(e.target as Node)) {
         setIsDeptDropdownOpen(false);
       }
     };
-    document.addEventListener('mousedown', handleClick);
-    return () => document.removeEventListener('mousedown', handleClick);
-  }, []);
-
-  useEffect(() => {
-    const fetchDashboardData = async () => {
-      try {
-        setLoading(true);
-        // Fetch Task Metrics (Counts)
-        const [totalRes, pendingRes, completedRes] = await Promise.all([
-          api.getTasks({ limit: 1 }),
-          api.getTasks({ limit: 1, status: 'pending' }),
-          api.getTasks({ limit: 1, status: 'completed' })
-        ]);
-
-        setTaskMetrics({
-          total: totalRes.data.pagination.total,
-          pending: pendingRes.data.pagination.total,
-          completed: completedRes.data.pagination.total,
-          overdue: 0 // Placeholder
-        });
-
-        // Fetch Departments
-        try {
-          const deptRes = await api.getDepartments();
-          if (deptRes.success) {
-            setDepartments(deptRes.data.departments || []);
-          }
-        } catch (e) {
-          console.error('Failed to fetch departments:', e);
-        }
-
-        // Fetch Recent Activity (Latest tasks — fetch more so filter has enough to show)
-        const recentRes = await api.getTasks({ limit: 50 });
-        setRecentTasks(recentRes.data.tasks);
-
-        // Fetch Tasks by Delegated Super Admins (for Primary Super Admin 10001 institutional oversight)
-        if (currentUser?.universityId === '10001') {
-          try {
-            const delegatedRes = await api.getTasks({ limit: 10, delegatedAdminOnly: 'true' });
-            if (delegatedRes?.data?.tasks) {
-              setDelegatedAdminTasks(delegatedRes.data.tasks);
-            }
-          } catch (err) {
-            console.error('Failed to fetch delegated super admin tasks:', err);
-          }
-        }
-
-      } catch (error) {
-        console.error("Error fetching dashboard data:", error);
-      } finally {
-        setLoading(false);
-      }
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsDeptDropdownOpen(false);
     };
+    document.addEventListener('mousedown', handleOutside);
+    document.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      document.removeEventListener('keydown', handleEsc);
+    };
+  }, [isDeptDropdownOpen]);
 
-    fetchDashboardData();
-  }, []);
+  // Ensure filtered delegated tab has items when matching tasks exist outside top 30
+  const handleDelegatedTabChange = async (tab: 'all' | 'pending' | 'submitted_for_review') => {
+    setDelegatedTab(tab);
+    if (tab === 'all') return;
+
+    const expectedCount = tab === 'pending' ? delegatedCounts.pending : delegatedCounts.inReview;
+    const localMatches = delegatedTasks.filter(t => t.status === tab);
+
+    if (expectedCount > 0 && localMatches.length < 3 && !delegatedFallbackTasks[tab]) {
+      try {
+        const res = await api.getTasks({
+          delegatedAdminOnly: 'true',
+          status: tab,
+          limit: 5
+        });
+        if (res.success && res.data?.tasks) {
+          setDelegatedFallbackTasks(prev => ({ ...prev, [tab]: res.data.tasks }));
+        }
+      } catch (err) {
+        console.error('Failed to fetch delegated oversight slice:', err);
+      }
+    }
+  };
 
   const handleTaskClick = (task: any) => {
     setSelectedTask(task);
     setIsTaskModalOpen(true);
   };
 
-  const getStatusColor = (status: string) => {
-    switch (status) {
-      case 'completed':
-      case 'approved': return 'green';
-      case 'rejected': return 'red';
-      case 'in_progress':
-      case 'submitted_for_review': return 'yellow';
-      default: return 'gray';
-    }
-  };
+  const visibleDelegatedTasks = (() => {
+    const source =
+      delegatedTab === 'all'
+        ? delegatedTasks
+        : delegatedFallbackTasks[delegatedTab] || delegatedTasks.filter(t => t.status === delegatedTab);
 
-  const getStatusBadgeClass = (status: string) => {
-    switch (status) {
-      case 'completed':
-      case 'approved': return 'approved';
-      case 'rejected': return 'rejected';
-      case 'in_progress':
-      case 'submitted_for_review': return 'inprogress';
-      default: return 'pending';
-    }
-  };
+    const parentIds = new Set(
+      source.filter((t: any) => !t.isSubtask).map((t: any) => (t._id || t.id)?.toString())
+    );
+    return source
+      .filter((t: any) => {
+        if (!t.isSubtask) return true;
+        const pId = (t.parentTaskId?._id || t.parentTaskId)?.toString();
+        return !parentIds.has(pId);
+      })
+      .slice(0, 3);
+  })();
 
-  const formatDate = (dateString: string) => {
-    const d = new Date(dateString);
-    const day = String(d.getDate()).padStart(2, '0');
-    const month = String(d.getMonth() + 1).padStart(2, '0');
-    const year = d.getFullYear();
-    const hours = String(d.getHours()).padStart(2, '0');
-    const mins = String(d.getMinutes()).padStart(2, '0');
-    return `${day}/${month}/${year}, ${hours}:${mins}`;
-  };
+  const recentRowCap = delegatedEnabled ? 6 : 8;
+  const filteredRecentTasks = (
+    selectedDept === 'All'
+      ? recentTasks
+      : recentTasks.filter(t => {
+          const assigneeDept = t.assignedTo?.department || t.delegatedTo?.department;
+          return assigneeDept === selectedDept;
+        })
+  ).slice(0, recentRowCap);
 
-  // Filter recent tasks by department
-  const filteredRecentTasks = selectedDept === 'All'
-    ? recentTasks.slice(0, 10)
-    : recentTasks.filter(t => {
-        const assigneeDept = t.assignedTo?.department || t.delegatedTo?.department;
-        return assigneeDept === selectedDept;
-      }).slice(0, 10);
+  const completionRate = metrics.total > 0 ? Math.round((metrics.completed / metrics.total) * 100) : 0;
+  const pendingRate = metrics.total > 0 ? Math.round((metrics.pending / metrics.total) * 100) : 0;
+  const maxSchoolLoad = schoolsAttention.reduce((max, s) => Math.max(max, s.active), 1);
+
+  // SVG Donut Breakdown
+  const breakdownItems = [
+    {
+      key: 'pending',
+      label: 'Pending',
+      value: metrics.pending,
+      color: '#f59e0b',
+      route: '/super-admin/tasks?status=pending'
+    },
+    {
+      key: 'in_progress',
+      label: 'In Progress',
+      value: metrics.inProgress,
+      color: '#6366f1',
+      route: '/super-admin/tasks?status=in_progress'
+    },
+    {
+      key: 'in_review',
+      label: 'In Review',
+      value: metrics.inReview,
+      color: '#8b5cf6',
+      route: '/super-admin/review-tasks'
+    },
+    {
+      key: 'completed',
+      label: 'Completed & Approved',
+      value: metrics.completed,
+      color: '#10b981',
+      route: '/super-admin/tasks?status=completed,approved'
+    },
+    ...(metrics.rejected > 0
+      ? [
+          {
+            key: 'rejected',
+            label: 'Rejected',
+            value: metrics.rejected,
+            color: '#ef4444',
+            route: '/super-admin/tasks?status=rejected'
+          }
+        ]
+      : [])
+  ];
+
+  const segmentTotal = breakdownItems.reduce((sum, item) => sum + item.value, 0);
+  const nonZeroCount = breakdownItems.filter(item => item.value > 0).length;
+  const donutRadius = 52;
+  const donutCircumference = 2 * Math.PI * donutRadius;
+
+  let runningOffset = 0;
+  const donutSegments = breakdownItems
+    .filter(item => item.value > 0)
+    .map(item => {
+      const segLength = segmentTotal > 0 ? (item.value / segmentTotal) * donutCircumference : 0;
+      const gap = nonZeroCount > 1 ? 2.5 : 0;
+      const dashLength = Math.max(2, segLength - gap);
+      const offset = runningOffset;
+      runningOffset += segLength;
+      return {
+        ...item,
+        dashLength,
+        offset
+      };
+    });
 
   return (
     <div className="sa-dashboard-container">
-      {/* MIDDLE ROW */}
-      {currentUser?.universityId === '10001' && (
-        <div className="sa-middle-row" style={{ gridTemplateColumns: '1fr' }}>
-          {/* Delegated Super Admins' Tasks Oversight Card (Visible to Primary Super Admin 10001) */}
-          <div className="sa-review-card" style={{ borderTop: '3px solid #7c3aed' }}>
-            <div className="sa-review-header">
-              <div className="sa-review-title-group">
-                <div className="sa-review-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', color: '#4c1d95' }}>
-                  <ShieldAlert size={20} color="#7c3aed" /> Tasks Created &amp; Assigned by Other Super Admins
+      {/* HEADER BAR */}
+      <header className="sa-header">
+        <div className="sa-header-copy">
+          <h1 className="sa-page-title">Super Admin Dashboard</h1>
+          <p className="sa-page-subtitle">
+            Institutional task overview, approvals, and school workload
+          </p>
+        </div>
+
+        <div className="sa-header-actions">
+          <button
+            type="button"
+            className="sa-action-btn sa-action-primary"
+            onClick={() => navigate('/super-admin/tasks?create=true')}
+          >
+            <Plus size={16} />
+            <span>Create Task</span>
+          </button>
+
+          <button
+            type="button"
+            className="sa-action-btn sa-action-secondary"
+            onClick={() => navigate('/super-admin/review-tasks')}
+          >
+            <ClipboardCheck size={16} />
+            <span>Review Tasks</span>
+            <span className={`sa-action-pill ${metrics.inReview > 0 ? 'highlight' : ''}`}>
+              {loading ? '—' : metrics.inReview}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="sa-action-btn sa-action-secondary"
+            onClick={() => navigate('/super-admin/deadline-requests')}
+          >
+            <CalendarClock size={16} />
+            <span>Deadline Requests</span>
+            <span className={`sa-action-pill ${pendingDeadlineRequests > 0 ? 'warning' : ''}`}>
+              {loading ? '—' : pendingDeadlineRequests}
+            </span>
+          </button>
+        </div>
+      </header>
+
+      {/* TOP 5-CARD CLICKABLE KPI STRIP */}
+      <section className="sa-kpi-grid" aria-label="Task metrics">
+        <button
+          type="button"
+          className="sa-kpi-card"
+          onClick={() => navigate('/super-admin/tasks')}
+        >
+          <div className="sa-kpi-top">
+            <span className="sa-kpi-label">Total Tasks</span>
+            <span className="sa-kpi-icon indigo">
+              <ClipboardList size={18} />
+            </span>
+          </div>
+          <div className="sa-kpi-value">{loading ? '...' : metrics.total}</div>
+          <div className="sa-kpi-meta">{loading ? '\u00A0' : `${metrics.inProgress} in progress`}</div>
+        </button>
+
+        <button
+          type="button"
+          className="sa-kpi-card"
+          onClick={() => navigate('/super-admin/tasks?status=pending')}
+        >
+          <div className="sa-kpi-top">
+            <span className="sa-kpi-label">Pending</span>
+            <span className="sa-kpi-icon amber">
+              <Clock size={18} />
+            </span>
+          </div>
+          <div className="sa-kpi-value">{loading ? '...' : metrics.pending}</div>
+          <div className="sa-kpi-meta">{loading ? '\u00A0' : `${pendingRate}% of total`}</div>
+        </button>
+
+        <button
+          type="button"
+          className="sa-kpi-card"
+          onClick={() => navigate('/super-admin/review-tasks')}
+        >
+          <div className="sa-kpi-top">
+            <span className="sa-kpi-label">In Review</span>
+            <span className="sa-kpi-icon violet">
+              <ClipboardCheck size={18} />
+            </span>
+          </div>
+          <div className="sa-kpi-value">{loading ? '...' : metrics.inReview}</div>
+          <div className="sa-kpi-meta">
+            {loading ? '\u00A0' : metrics.inReview > 0 ? 'Awaiting sign-off' : 'All caught up'}
+          </div>
+        </button>
+
+        <button
+          type="button"
+          className="sa-kpi-card"
+          onClick={() => navigate('/super-admin/tasks?status=completed,approved')}
+        >
+          <div className="sa-kpi-top">
+            <span className="sa-kpi-label">Completed &amp; Approved</span>
+            <span className="sa-kpi-icon emerald">
+              <CheckCircle2 size={18} />
+            </span>
+          </div>
+          <div className="sa-kpi-value">{loading ? '...' : metrics.completed}</div>
+          <div className="sa-kpi-meta">{loading ? '\u00A0' : `${completionRate}% completion`}</div>
+        </button>
+
+        <button
+          type="button"
+          className={`sa-kpi-card ${metrics.overdue >= 1 ? 'overdue' : ''}`}
+          onClick={() => navigate('/super-admin/tasks?status=overdue')}
+        >
+          <div className="sa-kpi-top">
+            <span className="sa-kpi-label">Overdue</span>
+            <span className="sa-kpi-icon muted">
+              <AlertTriangle size={18} />
+            </span>
+          </div>
+          <div className="sa-kpi-value">{loading ? '...' : metrics.overdue}</div>
+          <div className="sa-kpi-meta">
+            {loading ? '\u00A0' : metrics.overdue >= 1 ? 'Needs attention' : 'No overdue tasks'}
+          </div>
+        </button>
+      </section>
+
+      {/* 2-COLUMN MAIN WORKSPACE */}
+      <div className="sa-workspace-grid">
+        {/* LEFT COLUMN */}
+        <div className="sa-workspace-main">
+          {delegatedEnabled && (
+            <section className="sa-card sa-delegated-card">
+              <div className="sa-card-header sa-delegated-header">
+                <div className="sa-card-title-row">
+                  <ShieldAlert size={18} className="sa-delegated-icon" />
+                  <h2 className="sa-card-title">Tasks by Other Super Admins</h2>
+                  <span className="sa-count-pill">{loading ? '—' : delegatedCounts.all}</span>
                 </div>
-                <div className="sa-review-desc">
-                  Institutional oversight of tasks created by delegated Super Administrators across university departments.
+
+                <div className="sa-segmented-tabs" role="tablist" aria-label="Filter delegated tasks">
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={delegatedTab === 'all'}
+                    className={`sa-seg-tab ${delegatedTab === 'all' ? 'active' : ''}`}
+                    onClick={() => handleDelegatedTabChange('all')}
+                  >
+                    All ({delegatedCounts.all})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={delegatedTab === 'pending'}
+                    className={`sa-seg-tab ${delegatedTab === 'pending' ? 'active' : ''}`}
+                    onClick={() => handleDelegatedTabChange('pending')}
+                  >
+                    Pending ({delegatedCounts.pending})
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={delegatedTab === 'submitted_for_review'}
+                    className={`sa-seg-tab ${delegatedTab === 'submitted_for_review' ? 'active' : ''}`}
+                    onClick={() => handleDelegatedTabChange('submitted_for_review')}
+                  >
+                    In Review ({delegatedCounts.inReview})
+                  </button>
                 </div>
               </div>
-              <div className="sa-review-count" style={{ backgroundColor: '#ede9fe', color: '#6d28d9' }}>
-                {loading ? '...' : delegatedAdminTasks.length}
-              </div>
-            </div>
 
-            <div className="sa-review-list">
-              {(() => {
-                const parentIds = new Set(delegatedAdminTasks.filter((t: any) => !t.isSubtask).map((t: any) => (t._id || t.id)?.toString()));
-                const assembledDelegatedTasks = delegatedAdminTasks.filter((t: any) => {
-                  if (!t.isSubtask) return true;
-                  const pId = (t.parentTaskId?._id || t.parentTaskId)?.toString();
-                  return !parentIds.has(pId);
-                });
+              <div className="sa-delegated-list">
+                {visibleDelegatedTasks.length === 0 ? (
+                  <div className="sa-empty-state">
+                    {delegatedTab === 'all'
+                      ? 'No tasks have been created by delegated Super Admins yet.'
+                      : `No ${delegatedTab === 'pending' ? 'pending' : 'in-review'} delegated tasks right now.`}
+                  </div>
+                ) : (
+                  visibleDelegatedTasks.map(task => {
+                    const urgency = calculateUrgency(task);
+                    const urgencyColor = getUrgencyColor(urgency);
+                    const subCount = task.subtasks?.length || task.subtaskCount || 0;
+                    const assigneeName = task.assignedTo?.name || 'Unassigned';
+                    const dept = task.assignedTo?.department || task.delegatedTo?.department;
 
-                if (assembledDelegatedTasks.length === 0) {
-                  return (
-                    <div style={{ color: '#64748b', fontSize: '0.9rem', padding: '1rem 0' }}>
-                      No tasks have been created by delegated super admins yet.
-                    </div>
-                  );
-                }
-
-                return assembledDelegatedTasks.map(task => {
-                  const urgency = calculateUrgency(task);
-                  const cardStyle = getUrgencyCardStyle(urgency);
-                  const urgencyColor = getUrgencyColor(urgency);
-                  const subCount = task.subtasks?.length || task.subtaskCount || 0;
-                  const isDeck = !task.isSubtask && subCount > 0;
-
-                  return (
-                    <div key={task._id} className={`sa-deck-container ${isDeck ? 'is-deck' : ''}`}>
-                      {isDeck && (
-                        <>
-                          <div className="sa-deck-layer-2" />
-                          <div className="sa-deck-layer-1" />
-                        </>
-                      )}
-                      <div 
-                        className={`sa-review-item ${isDeck ? 'sa-deck-item' : ''}`} 
-                        style={{ backgroundColor: cardStyle.backgroundColor, borderLeft: '4px solid #7c3aed', cursor: 'pointer' }}
+                    return (
+                      <div
+                        key={task._id}
+                        className="sa-delegated-row"
+                        style={{ borderLeftColor: urgencyColor }}
                         onClick={() => handleTaskClick(task)}
                       >
-                        <div className="sa-review-info">
-                          <div className="sa-review-item-title" style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600, flexWrap: 'wrap' }}>
-                            <span style={{ color: '#7c3aed', fontWeight: 700 }}>#{task.taskId || ''}</span>
-                            <span>{task.title}</span>
-                            {isDeck && (
-                              <span className="sa-deck-pill" title={`Assembled Card Deck with ${subCount} subtasks stacked backward`}>
-                                <Layers size={11} /> {subCount} Subtasks Deck
+                        <div className="sa-delegated-row-main">
+                          <div className="sa-delegated-row-title">
+                            {task.taskId && <span className="sa-task-id">#{task.taskId}</span>}
+                            <span className="sa-task-title-text">{task.title}</span>
+                            {subCount > 0 && (
+                              <span className="sa-subtask-tag">
+                                <Layers size={11} /> {subCount} subtasks
                               </span>
                             )}
                           </div>
-                          <div className="sa-review-meta" style={{ display: 'flex', gap: '1rem', flexWrap: 'wrap', marginTop: '0.35rem' }}>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem', color: '#5b21b6', fontWeight: 600 }}>
-                              <ShieldAlert size={13} /> Created by: {task.createdBy?.name || 'Delegated Admin'} ({task.createdBy?.universityId})
+                          <div className="sa-delegated-row-meta">
+                            <span>By {task.createdBy?.name || 'Delegated Admin'}</span>
+                            <span className="sa-meta-sep">•</span>
+                            <span>
+                              To {assigneeName}
+                              {dept ? ` (${dept})` : ''}
                             </span>
-                            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                              <UsersIcon size={13} /> Assigned to: {task.assignedTo?.name || 'Unassigned'} {task.assignedTo?.universityId ? `(${task.assignedTo.universityId})` : ''} {task.assignedTo?.department ? `• ${task.assignedTo.department}` : ''}
-                            </span>
-                            <span style={{ color: urgencyColor, display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
-                              <Clock size={13} /> Due: {new Date(task.deadline).toLocaleDateString()}
+                            <span className="sa-meta-sep">•</span>
+                            <span style={{ color: urgencyColor, fontWeight: 500 }}>
+                              Due {formatShortDate(task.deadline)}
                             </span>
                           </div>
                         </div>
-                        <span className="sa-badge-inprogress" style={{ background: '#f5f3ff', color: '#6d28d9', border: '1px solid #ddd6fe', textTransform: 'capitalize' }}>
-                          {task.status?.replace('_', ' ') || 'Pending'}
+
+                        <span className={`sa-status-badge ${getStatusBadgeClass(task.status)}`}>
+                          {formatStatusLabel(task.status)}
                         </span>
                       </div>
-                    </div>
-                  );
-                });
-              })()}
-            </div>
-
-            <a 
-              href="#" 
-              className="sa-view-all-link" 
-              style={{ color: '#7c3aed' }}
-              onClick={(e) => { e.preventDefault(); navigate('/super-admin/tasks?delegatedAdminOnly=true'); }}
-            >
-              View all tasks by other Super Admins &rarr;
-            </a>
-          </div>
-        </div>
-      )}
-
-      {/* BOTTOM ROW */}
-      <div className="sa-bottom-row">
-        
-        {/* Task Metrics */}
-        <div className="sa-task-metrics">
-          <div className="sa-tm-card">
-            <div className="sa-tm-info">
-              <span className="sa-tm-title">Total Tasks</span>
-              <span className="sa-tm-value">{loading ? '...' : taskMetrics.total}</span>
-            </div>
-            <div className="sa-tm-icon"><ClipboardList size={20} /></div>
-          </div>
-
-          <div className="sa-tm-card">
-            <div className="sa-tm-info">
-              <span className="sa-tm-title">Pending</span>
-              <span className="sa-tm-value">{loading ? '...' : taskMetrics.pending}</span>
-            </div>
-            <div className="sa-tm-icon"><Clock size={20} /></div>
-          </div>
-
-          <div className="sa-tm-card success">
-            <div className="sa-tm-info">
-              <span className="sa-tm-title">Completed</span>
-              <span className="sa-tm-value">{loading ? '...' : taskMetrics.completed}</span>
-            </div>
-            <div className="sa-tm-icon"><CheckCircle size={20} /></div>
-          </div>
-
-          <div className={`sa-tm-card ${taskMetrics.overdue >= 1 ? 'overdue' : ''}`}>
-            <div className="sa-tm-info">
-              <span className="sa-tm-title">Overdue</span>
-              <span className="sa-tm-value">{loading ? '...' : taskMetrics.overdue}</span>
-            </div>
-            <div className="sa-tm-icon"><AlertTriangle size={20} /></div>
-          </div>
-        </div>
-
-        {/* Recent Activity */}
-        <div className="sa-activity-card">
-          <div className="sa-activity-header">
-            <h2 className="sa-activity-title">Recent Activity</h2>
-            <div className="sa-activity-actions" ref={deptDropdownRef} style={{ position: 'relative' }}>
-              <button 
-                className="sa-icon-btn" 
-                onClick={() => setIsDeptDropdownOpen(!isDeptDropdownOpen)}
-                style={{ 
-                  width: 'auto', 
-                  padding: '0.4rem 0.6rem', 
-                  display: 'flex', 
-                  alignItems: 'center', 
-                  gap: '0.4rem',
-                  backgroundColor: selectedDept !== 'All' ? '#e0e7ff' : '#f1f5f9',
-                  color: selectedDept !== 'All' ? '#3730a3' : '#475569',
-                  fontWeight: selectedDept !== 'All' ? 600 : 400,
-                  fontSize: '0.8rem',
-                  borderRadius: '6px'
-                }}
-              >
-                <Filter size={14} />
-                {selectedDept !== 'All' ? selectedDept : 'School'}
-                <ChevronDown size={14} style={{ transform: isDeptDropdownOpen ? 'rotate(180deg)' : 'none', transition: 'transform 0.2s' }} />
-              </button>
-              
-              {isDeptDropdownOpen && (
-                <div style={{
-                  position: 'absolute',
-                  top: '100%',
-                  right: 0,
-                  marginTop: '0.4rem',
-                  width: '220px',
-                  maxHeight: '280px',
-                  overflowY: 'auto',
-                  backgroundColor: '#ffffff',
-                  borderRadius: '8px',
-                  boxShadow: '0 8px 30px rgba(0,0,0,0.12)',
-                  border: '1px solid #e2e8f0',
-                  zIndex: 100,
-                  padding: '0.4rem 0'
-                }}>
-                  <div 
-                    style={{ 
-                      padding: '0.5rem 1rem', 
-                      cursor: 'pointer', 
-                      fontSize: '0.85rem',
-                      fontWeight: selectedDept === 'All' ? 600 : 400,
-                      color: selectedDept === 'All' ? '#3730a3' : '#334155',
-                      backgroundColor: selectedDept === 'All' ? '#e0e7ff' : 'transparent',
-                      transition: 'background-color 0.15s'
-                    }}
-                    onClick={() => { setSelectedDept('All'); setIsDeptDropdownOpen(false); }}
-                    onMouseEnter={e => (e.currentTarget.style.backgroundColor = selectedDept === 'All' ? '#e0e7ff' : '#f8fafc')}
-                    onMouseLeave={e => (e.currentTarget.style.backgroundColor = selectedDept === 'All' ? '#e0e7ff' : 'transparent')}
-                  >
-                    All Schools
-                  </div>
-                  {departments.map(dept => (
-                    <div 
-                      key={dept._id}
-                      style={{ 
-                        padding: '0.5rem 1rem', 
-                        cursor: 'pointer', 
-                        fontSize: '0.85rem',
-                        fontWeight: selectedDept === dept.name ? 600 : 400,
-                        color: selectedDept === dept.name ? '#3730a3' : '#334155',
-                        backgroundColor: selectedDept === dept.name ? '#e0e7ff' : 'transparent',
-                        transition: 'background-color 0.15s'
-                      }}
-                      onClick={() => { setSelectedDept(dept.name); setIsDeptDropdownOpen(false); }}
-                      onMouseEnter={e => (e.currentTarget.style.backgroundColor = selectedDept === dept.name ? '#e0e7ff' : '#f8fafc')}
-                      onMouseLeave={e => (e.currentTarget.style.backgroundColor = selectedDept === dept.name ? '#e0e7ff' : 'transparent')}
-                    >
-                      {dept.name}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div style={{ overflowX: 'auto', WebkitOverflowScrolling: 'touch' }}>
-            <table className="sa-activity-table">
-              <thead>
-                <tr>
-                  <th>Task Name</th>
-                  <th>Assignee</th>
-                  <th>Status</th>
-                  <th>Deadline</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredRecentTasks.length > 0 ? (
-                  filteredRecentTasks.map(task => {
-                    const urgency = calculateUrgency(task);
-                    const cardStyle = getUrgencyCardStyle(urgency);
-                    
-                    return (
-                    <tr 
-                      key={task._id} 
-                      style={{ backgroundColor: cardStyle.backgroundColor, cursor: 'pointer' }}
-                      onClick={() => handleTaskClick(task)}
-                    >
-                      <td className="sa-task-name-cell" style={{ borderLeft: cardStyle.borderLeft, paddingLeft: '1rem' }}>
-                        <div className={`sa-status-indicator ${getStatusColor(task.status)}`}></div>
-                        <span className="sa-task-name-text">
-                          {task.isSubtask ? (
-                            <span style={{ fontSize: '0.72rem', background: '#e0e7ff', color: '#3730a3', padding: '1px 6px', borderRadius: '4px', marginRight: '6px', fontWeight: 700 }}>
-                              SUBTASK #{task.taskId}
-                            </span>
-                          ) : task.taskId ? (
-                            <span style={{ fontSize: '0.75rem', color: '#6366f1', marginRight: '6px', fontWeight: 700 }}>
-                              #{task.taskId}
-                            </span>
-                          ) : null}
-                          {task.title}
-                        </span>
-                      </td>
-                      <td>
-                        <div className="sa-assignee-cell">
-                          <div className="sa-assignee-avatar">
-                            {task.assignedTo?.name ? task.assignedTo.name.charAt(0) : '?'}
-                          </div>
-                          <span className="sa-assignee-id">{task.assignedTo?.name || 'Unassigned'} {task.assignedTo?.universityId ? `(${task.assignedTo.universityId})` : ''}</span>
-                        </div>
-                      </td>
-                      <td><span className={`sa-status-badge ${getStatusBadgeClass(task.status)}`}>{task.status.replace(/_/g, ' ')}</span></td>
-                      <td className="sa-date-text">{formatDate(task.deadline)}</td>
-                    </tr>
                     );
                   })
-                ) : (
-                  <tr>
-                    <td colSpan={4} style={{ textAlign: 'center', color: '#64748b' }}>
-                      {selectedDept !== 'All' ? `No tasks found for ${selectedDept}` : 'No recent tasks found.'}
-                    </td>
-                  </tr>
                 )}
-              </tbody>
-            </table>
-          </div>
+              </div>
 
-          {recentTasks.length > 0 && (
-            <button className="sa-load-more" onClick={() => navigate('/super-admin/tasks')}>
-              View All Tasks <ChevronDown size={16} />
-            </button>
+              <div className="sa-card-footer">
+                <button
+                  type="button"
+                  className="sa-text-link violet"
+                  onClick={() => navigate('/super-admin/tasks?delegatedAdminOnly=true')}
+                >
+                  <span>View all {delegatedCounts.all} tasks by other Super Admins</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+            </section>
           )}
+
+          {/* RECENT ACTIVITY CARD */}
+          <section className="sa-card sa-activity-card">
+            <div className="sa-card-header">
+              <div>
+                <h2 className="sa-card-title">Recent Activity</h2>
+              </div>
+
+              <div className="sa-activity-controls">
+                <div className="sa-dept-filter-wrap" ref={deptDropdownRef}>
+                  <button
+                    type="button"
+                    className={`sa-filter-btn ${selectedDept !== 'All' ? 'active' : ''}`}
+                    onClick={() => setIsDeptDropdownOpen(prev => !prev)}
+                  >
+                    <Filter size={13} />
+                    <span>{selectedDept !== 'All' ? selectedDept : 'School'}</span>
+                    <ChevronDown
+                      size={13}
+                      className={isDeptDropdownOpen ? 'rotated' : ''}
+                    />
+                  </button>
+
+                  {isDeptDropdownOpen && (
+                    <div className="sa-dept-dropdown" role="listbox" aria-label="Filter recent activity by school">
+                      <button
+                        type="button"
+                        className={`sa-dept-option ${selectedDept === 'All' ? 'selected' : ''}`}
+                        onClick={() => {
+                          setSelectedDept('All');
+                          setIsDeptDropdownOpen(false);
+                        }}
+                      >
+                        All Schools
+                      </button>
+                      {departments.map(dept => (
+                        <button
+                          type="button"
+                          key={dept._id}
+                          className={`sa-dept-option ${selectedDept === dept.name ? 'selected' : ''}`}
+                          onClick={() => {
+                            setSelectedDept(dept.name);
+                            setIsDeptDropdownOpen(false);
+                          }}
+                        >
+                          {dept.name}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <button
+                  type="button"
+                  className="sa-text-link"
+                  onClick={() => navigate('/super-admin/tasks')}
+                >
+                  <span>View all</span>
+                  <ArrowRight size={14} />
+                </button>
+              </div>
+            </div>
+
+            <div className="sa-table-scroll">
+              <table className="sa-activity-table">
+                <thead>
+                  <tr>
+                    <th>Task</th>
+                    <th>Assignee</th>
+                    <th>Status</th>
+                    <th>Deadline</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {filteredRecentTasks.length > 0 ? (
+                    filteredRecentTasks.map(task => {
+                      const urgency = calculateUrgency(task);
+                      const urgencyColor = getUrgencyColor(urgency);
+                      return (
+                        <tr key={task._id} onClick={() => handleTaskClick(task)}>
+                          <td>
+                            <div className="sa-task-cell">
+                              <span
+                                className="sa-urgency-bar"
+                                style={{ backgroundColor: urgencyColor }}
+                                aria-hidden="true"
+                              />
+                              <div className="sa-task-cell-text">
+                                {task.isSubtask ? (
+                                  <span className="sa-subtask-chip">SUB #{task.taskId}</span>
+                                ) : task.taskId ? (
+                                  <span className="sa-task-id">#{task.taskId}</span>
+                                ) : null}
+                                <span className="sa-table-task-title">{task.title}</span>
+                              </div>
+                            </div>
+                          </td>
+                          <td>
+                            <div className="sa-assignee-cell">
+                              <span className="sa-assignee-avatar">
+                                {task.assignedTo?.name ? task.assignedTo.name.charAt(0).toUpperCase() : '?'}
+                              </span>
+                              <span className="sa-assignee-name">
+                                {task.assignedTo?.name || 'Unassigned'}
+                              </span>
+                            </div>
+                          </td>
+                          <td>
+                            <span className={`sa-status-badge ${getStatusBadgeClass(task.status)}`}>
+                              {formatStatusLabel(task.status)}
+                            </span>
+                          </td>
+                          <td className="sa-date-cell">{formatDateTime(task.deadline)}</td>
+                        </tr>
+                      );
+                    })
+                  ) : (
+                    <tr>
+                      <td colSpan={4} className="sa-empty-table">
+                        {selectedDept !== 'All'
+                          ? `No recent tasks found for ${selectedDept}.`
+                          : 'No recent tasks found.'}
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
         </div>
 
+        {/* RIGHT SIDEBAR COLUMN */}
+        <aside className="sa-workspace-side">
+          {/* SCHOOLS NEEDING ATTENTION */}
+          <section className="sa-card">
+            <div className="sa-card-header">
+              <div className="sa-card-title-row">
+                <Building2 size={17} className="sa-side-icon" />
+                <h2 className="sa-card-title">Schools Needing Attention</h2>
+              </div>
+            </div>
+
+            {schoolsAttention.length === 0 ? (
+              <div className="sa-empty-state">
+                All schools are caught up on active tasks.
+              </div>
+            ) : (
+              <div className="sa-school-list">
+                {schoolsAttention.slice(0, 4).map(school => {
+                  const totalPct = Math.min(100, Math.round((school.active / maxSchoolLoad) * 100));
+                  const overduePct =
+                    school.active > 0 ? Math.round((school.overdue / maxSchoolLoad) * 100) : 0;
+
+                  return (
+                    <button
+                      type="button"
+                      key={school.department}
+                      className="sa-school-item"
+                      onClick={() =>
+                        navigate(`/super-admin/tasks?department=${encodeURIComponent(school.department)}`)
+                      }
+                    >
+                      <div className="sa-school-top">
+                        <span className="sa-school-name">{school.department}</span>
+                        <span className="sa-school-counts">
+                          {school.overdue > 0 && (
+                            <span className="sa-school-overdue">{school.overdue} overdue</span>
+                          )}
+                          <span>{school.active} active</span>
+                        </span>
+                      </div>
+                      <div className="sa-school-bar-track">
+                        <div
+                          className="sa-school-bar-active"
+                          style={{ width: `${Math.max(6, totalPct)}%` }}
+                        />
+                        {overduePct > 0 && (
+                          <div
+                            className="sa-school-bar-overdue"
+                            style={{ width: `${Math.max(4, overduePct)}%` }}
+                          />
+                        )}
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+
+          {/* TASK STATUS BREAKDOWN */}
+          <section className="sa-card">
+            <div className="sa-card-header">
+              <h2 className="sa-card-title">Task Status Breakdown</h2>
+              <span className="sa-subtle-label">{loading ? '—' : `${metrics.total} total`}</span>
+            </div>
+
+            <div className="sa-breakdown-body">
+              <div className="sa-donut-wrap">
+                <svg width="136" height="136" viewBox="0 0 136 136" aria-hidden="true">
+                  <circle
+                    cx="68"
+                    cy="68"
+                    r={donutRadius}
+                    fill="none"
+                    stroke="#f1f5f9"
+                    strokeWidth="14"
+                  />
+                  {donutSegments.map(seg => (
+                    <circle
+                      key={seg.key}
+                      cx="68"
+                      cy="68"
+                      r={donutRadius}
+                      fill="none"
+                      stroke={seg.color}
+                      strokeWidth="14"
+                      strokeDasharray={`${seg.dashLength} ${donutCircumference - seg.dashLength}`}
+                      strokeDashoffset={-seg.offset}
+                      transform="rotate(-90 68 68)"
+                    />
+                  ))}
+                </svg>
+                <div className="sa-donut-center">
+                  <span className="sa-donut-pct">{loading ? '—' : `${completionRate}%`}</span>
+                  <span className="sa-donut-sub">Completed</span>
+                </div>
+              </div>
+
+              <div className="sa-legend-list">
+                {breakdownItems.map(item => (
+                  <button
+                    type="button"
+                    key={item.key}
+                    className="sa-legend-row"
+                    onClick={() => navigate(item.route)}
+                  >
+                    <span className="sa-legend-left">
+                      <span
+                        className="sa-legend-dot"
+                        style={{ backgroundColor: item.color }}
+                      />
+                      <span className="sa-legend-label">{item.label}</span>
+                    </span>
+                    <span className="sa-legend-count">{loading ? '—' : item.value}</span>
+                  </button>
+                ))}
+                {metrics.overdue > 0 && (
+                  <button
+                    type="button"
+                    className="sa-legend-row sa-legend-row-overdue"
+                    onClick={() => navigate('/super-admin/tasks?status=overdue')}
+                  >
+                    <span className="sa-legend-left">
+                      <span
+                        className="sa-legend-dot"
+                        style={{ backgroundColor: '#708090' }}
+                      />
+                      <span className="sa-legend-label">Overdue</span>
+                    </span>
+                    <span className="sa-legend-count sa-legend-count-overdue">
+                      {loading ? '—' : metrics.overdue}
+                    </span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </section>
+        </aside>
       </div>
 
-      {/* Task Modal */}
+      {/* TASK DETAIL MODAL */}
       {isTaskModalOpen && selectedTask && (
         <TaskModal
           task={selectedTask}
@@ -454,18 +841,15 @@ const SuperAdminPage = () => {
             setSelectedTask(null);
           }}
           onRefresh={() => {
-            // Re-fetch data on refresh
-            api.getTasks({ limit: 50 }).then(res => setRecentTasks(res.data.tasks));
-            api.getTasks({ limit: 1, status: 'pending' }).then(res => setTaskMetrics(prev => ({ ...prev, pending: res.data.pagination.total })));
-            api.getTasks({ limit: 1, status: 'completed' }).then(res => setTaskMetrics(prev => ({ ...prev, completed: res.data.pagination.total })));
+            loadDashboard();
           }}
           currentUser={currentUser}
           departments={departments}
-          onOpenChat={(t) => setChatTask(t)}
+          onOpenChat={t => setChatTask(t)}
         />
       )}
 
-      {/* Task-Specific Chat Drawer */}
+      {/* TASK CHAT DRAWER */}
       <TaskChatDrawer
         task={chatTask}
         currentUser={currentUser}
@@ -477,4 +861,3 @@ const SuperAdminPage = () => {
 };
 
 export default SuperAdminPage;
-

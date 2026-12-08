@@ -23,7 +23,8 @@ import {
   reviewDeadlineExtension,
   directExtendDeadline,
   triggerDeadlineCheck,
-  getDeadlineRequests
+  getDeadlineRequests,
+  getSuperAdminDashboardStats
 } from '../controllers/taskController';
 import { authenticate, authorizeRoles } from '../middleware/auth';
 import { uploadAny } from '../middleware/upload';
@@ -46,6 +47,11 @@ router.post('/', authorizeRoles('super_admin', 'department_admin'), uploadAny.ar
 // @desc    Get department-wise NAAC report and leaderboard
 // @access  Super Admin, Department Admin, Staff
 router.get('/naac-report', authorizeRoles('super_admin', 'department_admin', 'staff'), getNaacReport);
+
+// @route   GET /api/tasks/dashboard-stats
+// @desc    Get real-time Super Admin dashboard metrics, schools attention breakdown, and recent oversight tasks
+// @access  Super Admin
+router.get('/dashboard-stats', authorizeRoles('super_admin'), getSuperAdminDashboardStats);
 
 // @route   GET /api/tasks/deadline-requests
 // @desc    Get deadline extension requests with status filtering

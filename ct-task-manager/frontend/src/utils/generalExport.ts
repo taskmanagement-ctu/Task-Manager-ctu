@@ -48,6 +48,153 @@ export interface TasksExportFilterInfo {
   taskType?: string;
 }
 
+const getTaskTypeLabel = (t: any): string => {
+  if (!t?.isSubtask) return 'Main Task';
+  const parentCode = t.parentTaskId?.taskId;
+  return parentCode ? `Subtask (#${parentCode})` : 'Subtask';
+};
+
+const formatExportDescription = (val: any): string => {
+  if (val === null || val === undefined) return '';
+  return String(val)
+    .replace(/\r\n/g, '\n')
+    .replace(/\r/g, '\n')
+    .replace(/\t+/g, ' ')
+    .replace(/[•\u2022]\s*/g, '• ')
+    .replace(/([^\n])\s*• /g, '$1\n• ')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+};
+
+const getTaskDepartment = (t: any): string => {
+  const dept =
+    t?.department ||
+    t?.assignedTo?.department ||
+    t?.delegatedTo?.department ||
+    (Array.isArray(t?.coAssignees) ? t.coAssignees[0]?.department : undefined);
+  const trimmed = typeof dept === 'string' ? dept.trim() : '';
+  return trimmed || 'Unassigned';
+};
+
+const getSafeSheetName = (rawName: string, usedNamesLower: Set<string>): string => {
+  const cleaned = (rawName || 'Unassigned')
+    .replace(/[\\/?*[\]:]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim() || 'Unassigned';
+
+  let candidate = cleaned.slice(0, 31).trim();
+  let counter = 2;
+  while (usedNamesLower.has(candidate.toLowerCase())) {
+    const suffix = ` (${counter})`;
+    candidate = `${cleaned.slice(0, 31 - suffix.length).trim()}${suffix}`;
+    counter++;
+  }
+  usedNamesLower.add(candidate.toLowerCase());
+  return candidate;
+};
+
+const populateTaskRegisterSheet = (
+  worksheet: ExcelJS.Worksheet,
+  bannerTitle: string,
+  subtitleText: string,
+  sheetTasks: any[]
+) => {
+  worksheet.columns = [
+    { key: 'sno', width: 8 },
+    { key: 'taskId', width: 16 },
+    { key: 'type', width: 20 },
+    { key: 'title', width: 34 },
+    { key: 'description', width: 48 },
+    { key: 'creator', width: 22 },
+    { key: 'assignee', width: 24 },
+    { key: 'dept', width: 28 },
+    { key: 'deadline', width: 16 },
+    { key: 'status', width: 18 },
+    { key: 'rating', width: 12 },
+    { key: 'feedback', width: 30 },
+  ];
+
+  // Header Title
+  worksheet.mergeCells('A1:L2');
+  const titleCell = worksheet.getCell('A1');
+  titleCell.value = bannerTitle;
+  titleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF021C3B' } };
+  titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+
+  // Subtitle
+  worksheet.mergeCells('A3:L3');
+  const subCell = worksheet.getCell('A3');
+  subCell.value = subtitleText;
+  subCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FFCBD5E1' } };
+  subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  subCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  worksheet.getRow(3).height = 20;
+
+  // Table Column Headers
+  const headerRow = worksheet.getRow(5);
+  headerRow.values = [
+    'S.No', 'Task ID', 'Type', 'Title', 'Description', 'Created By', 'Assigned To',
+    'Department', 'Deadline', 'Status', 'Rating', 'Feedback'
+  ];
+  headerRow.height = 24;
+  headerRow.eachCell((cell) => {
+    cell.font = { name: 'Arial', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    cell.alignment = { vertical: 'middle', horizontal: 'center' };
+    cell.border = {
+      bottom: { style: 'medium', color: { argb: 'FF0F172A' } },
+    };
+  });
+
+  sheetTasks.forEach((t, i) => {
+    const cleanTitle = t.title || 'Untitled';
+    const cleanDesc = formatExportDescription(t.description);
+    const cleanFeedback = formatExportDescription(t.review?.feedback || '—');
+
+    const row = worksheet.addRow({
+      sno: i + 1,
+      taskId: t.taskId || String(t._id).slice(-6),
+      type: getTaskTypeLabel(t),
+      title: cleanTitle,
+      description: cleanDesc,
+      creator: t.createdBy?.name || 'Super Admin',
+      assignee: t.assignedTo?.name || 'Unassigned',
+      dept: getTaskDepartment(t),
+      deadline: t.deadline ? new Date(t.deadline).toLocaleDateString('en-GB') : '—',
+      status: (t.status || 'pending').replace(/_/g, ' ').toUpperCase(),
+      rating: t.review?.rating ? `${t.review.rating}/5` : '—',
+      feedback: cleanFeedback,
+    });
+
+    const descLines = (cleanDesc ? cleanDesc.split('\n') : ['']).reduce(
+      (sum, line) => sum + Math.max(1, Math.ceil(line.length / 44)),
+      0
+    );
+    const titleLines = Math.max(1, Math.ceil(cleanTitle.length / 32));
+    const maxLines = Math.max(descLines, titleLines, 1);
+    row.height = Math.max(22, maxLines * 15 + 6);
+
+    row.eachCell((cell, colNumber) => {
+      cell.alignment = {
+        vertical: 'top',
+        horizontal: colNumber === 1 || colNumber === 9 || colNumber === 10 || colNumber === 11 ? 'center' : 'left',
+        wrapText: true,
+      };
+      if (i % 2 === 1) {
+        cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+      }
+    });
+  });
+
+  if (sheetTasks.length > 0) {
+    worksheet.autoFilter = {
+      from: { row: 5, column: 1 },
+      to: { row: 5 + sheetTasks.length, column: 12 },
+    };
+  }
+};
+
 export const exportTasks = async (
   tasks: any[],
   format: 'excel' | 'pdf' | 'csv',
@@ -62,17 +209,18 @@ export const exportTasks = async (
 
   if (format === 'csv') {
     const headers = [
-      'S.No', 'Task ID', 'Title', 'Description', 'Created By', 'Assigned To',
+      'S.No', 'Task ID', 'Type', 'Title', 'Description', 'Created By', 'Assigned To',
       'Department', 'Deadline', 'Status', 'Workflow Type', 'Rating', 'Feedback', 'Created Date'
     ];
     const rows = tasks.map((t, i) => [
       i + 1,
       escapeCsv(t.taskId || t._id),
+      escapeCsv(getTaskTypeLabel(t)),
       escapeCsv(t.title),
-      escapeCsv(t.description),
+      escapeCsv(formatExportDescription(t.description)),
       escapeCsv(t.createdBy?.name || 'Super Admin'),
       escapeCsv(t.assignedTo?.name || 'Unassigned'),
-      escapeCsv(t.department || t.assignedTo?.department || '—'),
+      escapeCsv(getTaskDepartment(t)),
       escapeCsv(t.deadline ? new Date(t.deadline).toLocaleDateString('en-GB') : '—'),
       escapeCsv((t.status || 'pending').toUpperCase()),
       escapeCsv(t.workflowType || 'Standard'),
@@ -111,6 +259,7 @@ export const exportTasks = async (
     const filterDesc = [
       filterInfo?.status && filterInfo.status !== 'All' ? `Status: ${filterInfo.status}` : null,
       filterInfo?.department && filterInfo.department !== 'All' ? `Dept: ${filterInfo.department}` : null,
+      filterInfo?.taskType && filterInfo.taskType !== 'All' ? `Type: ${filterInfo.taskType}` : 'Type: All (Main & Subtasks)',
       filterInfo?.search ? `Search: "${filterInfo.search}"` : null,
     ].filter(Boolean).join(' | ');
     doc.text(`Total Tasks: ${tasks.length}${filterDesc ? `   •   [${filterDesc}]` : ''}`, 50, 99);
@@ -118,9 +267,10 @@ export const exportTasks = async (
     const tableData = tasks.map((t, i) => [
       i + 1,
       t.taskId || (String(t._id).slice(-6)),
+      getTaskTypeLabel(t),
       t.title || 'Untitled',
       t.assignedTo?.name || 'Unassigned',
-      t.department || t.assignedTo?.department || '—',
+      getTaskDepartment(t),
       t.deadline ? new Date(t.deadline).toLocaleDateString('en-GB') : '—',
       (t.status || 'pending').replace(/_/g, ' ').toUpperCase(),
       t.review?.rating ? `${t.review.rating}/5` : '—',
@@ -128,7 +278,7 @@ export const exportTasks = async (
 
     autoTable(doc, {
       startY: 116,
-      head: [['#', 'Task ID', 'Task Title', 'Assignee', 'Department', 'Deadline', 'Status', 'Rating']],
+      head: [['#', 'Task ID', 'Type', 'Task Title', 'Assignee', 'Department', 'Deadline', 'Status', 'Rating']],
       body: tableData,
       margin: { left: 40, right: 40 },
       theme: 'grid',
@@ -136,14 +286,15 @@ export const exportTasks = async (
       headStyles: { fillColor: [2, 28, 59], textColor: [255, 255, 255], fontStyle: 'bold' },
       alternateRowStyles: { fillColor: [248, 250, 252] },
       columnStyles: {
-        0: { cellWidth: 26, halign: 'center' },
-        1: { cellWidth: 70 },
-        2: { cellWidth: 220 },
-        3: { cellWidth: 120 },
-        4: { cellWidth: 110 },
-        5: { cellWidth: 70, halign: 'center' },
-        6: { cellWidth: 90, halign: 'center' },
-        7: { cellWidth: 45, halign: 'center' },
+        0: { cellWidth: 24, halign: 'center' },
+        1: { cellWidth: 55 },
+        2: { cellWidth: 85 },
+        3: { cellWidth: 190 },
+        4: { cellWidth: 105 },
+        5: { cellWidth: 100 },
+        6: { cellWidth: 68, halign: 'center' },
+        7: { cellWidth: 85, halign: 'center' },
+        8: { cellWidth: 42, halign: 'center' },
       },
       didDrawPage: (data) => {
         const pageNumber = (data as any).pageNumber || 1;
@@ -163,50 +314,65 @@ export const exportTasks = async (
     return;
   }
 
-  // Excel Format (.xlsx)
+  // Excel Format (.xlsx): Sheet 1 = Department-wise Summary, followed by 1 sheet per Department
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'CT University TaskDesk';
-  const worksheet = workbook.addWorksheet('Tasks Register', { views: [{ showGridLines: true }] });
+  workbook.created = new Date();
 
-  worksheet.columns = [
+  const deptMap = new Map<string, any[]>();
+  tasks.forEach((t) => {
+    const dept = getTaskDepartment(t);
+    if (!deptMap.has(dept)) deptMap.set(dept, []);
+    deptMap.get(dept)!.push(t);
+  });
+
+  const sortedDepartments = Array.from(deptMap.keys()).sort((a, b) => {
+    if (a === 'Unassigned') return 1;
+    if (b === 'Unassigned') return -1;
+    return a.localeCompare(b);
+  });
+
+  const usedSheetNames = new Set<string>(['department summary']);
+  const summarySheet = workbook.addWorksheet('Department Summary', { views: [{ showGridLines: true }] });
+
+  summarySheet.columns = [
     { key: 'sno', width: 8 },
-    { key: 'taskId', width: 16 },
-    { key: 'title', width: 34 },
-    { key: 'description', width: 40 },
-    { key: 'creator', width: 22 },
-    { key: 'assignee', width: 24 },
-    { key: 'dept', width: 26 },
-    { key: 'deadline', width: 16 },
-    { key: 'status', width: 18 },
-    { key: 'rating', width: 12 },
-    { key: 'feedback', width: 30 },
+    { key: 'department', width: 38 },
+    { key: 'total', width: 14 },
+    { key: 'main', width: 14 },
+    { key: 'subtasks', width: 14 },
+    { key: 'pending', width: 13 },
+    { key: 'inProgress', width: 14 },
+    { key: 'inReview', width: 13 },
+    { key: 'completed', width: 20 },
+    { key: 'rejected', width: 13 },
+    { key: 'overdue', width: 13 },
+    { key: 'completionRate', width: 18 },
   ];
 
-  // Header Title
-  worksheet.mergeCells('A1:K2');
-  const titleCell = worksheet.getCell('A1');
-  titleCell.value = 'CT UNIVERSITY — TASKS REGISTER & WORKLOAD MATRIX';
-  titleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
-  titleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF021C3B' } };
-  titleCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  // Summary Banner
+  summarySheet.mergeCells('A1:L2');
+  const sumTitleCell = summarySheet.getCell('A1');
+  sumTitleCell.value = 'CT UNIVERSITY — DEPARTMENT-WISE TASKS SUMMARY';
+  sumTitleCell.font = { name: 'Arial', size: 14, bold: true, color: { argb: 'FFFFFFFF' } };
+  sumTitleCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF021C3B' } };
+  sumTitleCell.alignment = { vertical: 'middle', horizontal: 'center' };
 
-  // Subtitle
-  worksheet.mergeCells('A3:K3');
-  const subCell = worksheet.getCell('A3');
-  subCell.value = `Official Task Audit  •  Generated: ${getFormattedDateTime()}  •  Total Tasks: ${tasks.length}`;
-  subCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FFCBD5E1' } };
-  subCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
-  subCell.alignment = { vertical: 'middle', horizontal: 'center' };
-  worksheet.getRow(3).height = 20;
+  summarySheet.mergeCells('A3:L3');
+  const sumSubCell = summarySheet.getCell('A3');
+  sumSubCell.value = `Official Department Breakdown  •  Generated: ${getFormattedDateTime()}  •  Departments: ${sortedDepartments.length}  •  Total Tasks: ${tasks.length}`;
+  sumSubCell.font = { name: 'Arial', size: 9, italic: true, color: { argb: 'FFCBD5E1' } };
+  sumSubCell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+  sumSubCell.alignment = { vertical: 'middle', horizontal: 'center' };
+  summarySheet.getRow(3).height = 20;
 
-  // Table Column Headers
-  const headerRow = worksheet.getRow(5);
-  headerRow.values = [
-    'S.No', 'Task ID', 'Title', 'Description', 'Created By', 'Assigned To',
-    'Department', 'Deadline', 'Status', 'Rating', 'Feedback'
+  const sumHeaderRow = summarySheet.getRow(5);
+  sumHeaderRow.values = [
+    'S.No', 'Department / School', 'Total Tasks', 'Main Tasks', 'Subtasks',
+    'Pending', 'In Progress', 'In Review', 'Completed / Approved', 'Rejected', 'Overdue', 'Completion Rate'
   ];
-  headerRow.height = 24;
-  headerRow.eachCell((cell) => {
+  sumHeaderRow.height = 24;
+  sumHeaderRow.eachCell((cell) => {
     cell.font = { name: 'Arial', size: 9.5, bold: true, color: { argb: 'FFFFFFFF' } };
     cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
     cell.alignment = { vertical: 'middle', horizontal: 'center' };
@@ -215,34 +381,120 @@ export const exportTasks = async (
     };
   });
 
-  tasks.forEach((t, i) => {
-    const row = worksheet.addRow({
+  const now = new Date();
+  const totals = {
+    total: 0,
+    main: 0,
+    subtasks: 0,
+    pending: 0,
+    inProgress: 0,
+    inReview: 0,
+    completed: 0,
+    rejected: 0,
+    overdue: 0,
+  };
+
+  const deptEntries: Array<{ dept: string; deptTasks: any[]; mainCount: number; subCount: number; completedCount: number; overdueCount: number }> = [];
+
+  sortedDepartments.forEach((dept, i) => {
+    const deptTasks = deptMap.get(dept) || [];
+    const mainCount = deptTasks.filter((t) => !t.isSubtask).length;
+    const subCount = deptTasks.filter((t) => t.isSubtask).length;
+    const pendingCount = deptTasks.filter((t) => t.status === 'pending').length;
+    const inProgressCount = deptTasks.filter((t) => t.status === 'in_progress').length;
+    const inReviewCount = deptTasks.filter((t) => t.status === 'submitted_for_review').length;
+    const completedCount = deptTasks.filter((t) => t.status === 'completed' || t.status === 'approved').length;
+    const rejectedCount = deptTasks.filter((t) => t.status === 'rejected').length;
+    const overdueCount = deptTasks.filter(
+      (t) => t.status !== 'completed' && t.status !== 'approved' && t.deadline && new Date(t.deadline) < now
+    ).length;
+    const completionPct = deptTasks.length > 0 ? `${Math.round((completedCount / deptTasks.length) * 100)}%` : '0%';
+
+    totals.total += deptTasks.length;
+    totals.main += mainCount;
+    totals.subtasks += subCount;
+    totals.pending += pendingCount;
+    totals.inProgress += inProgressCount;
+    totals.inReview += inReviewCount;
+    totals.completed += completedCount;
+    totals.rejected += rejectedCount;
+    totals.overdue += overdueCount;
+
+    deptEntries.push({ dept, deptTasks, mainCount, subCount, completedCount, overdueCount });
+
+    const row = summarySheet.addRow({
       sno: i + 1,
-      taskId: t.taskId || String(t._id).slice(-6),
-      title: t.title || 'Untitled',
-      description: t.description || '',
-      creator: t.createdBy?.name || 'Super Admin',
-      assignee: t.assignedTo?.name || 'Unassigned',
-      dept: t.department || t.assignedTo?.department || '—',
-      deadline: t.deadline ? new Date(t.deadline).toLocaleDateString('en-GB') : '—',
-      status: (t.status || 'pending').replace(/_/g, ' ').toUpperCase(),
-      rating: t.review?.rating ? `${t.review.rating}/5` : '—',
-      feedback: t.review?.feedback || '—',
+      department: dept,
+      total: deptTasks.length,
+      main: mainCount,
+      subtasks: subCount,
+      pending: pendingCount,
+      inProgress: inProgressCount,
+      inReview: inReviewCount,
+      completed: completedCount,
+      rejected: rejectedCount,
+      overdue: overdueCount,
+      completionRate: completionPct,
     });
     row.height = 20;
-    if (i % 2 === 1) {
-      row.eachCell((cell) => {
+    row.eachCell((cell, colNumber) => {
+      if (colNumber !== 2) {
+        cell.alignment = { vertical: 'middle', horizontal: 'center' };
+      } else {
+        cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+        cell.alignment = { vertical: 'middle', horizontal: 'left' };
+      }
+      if (i % 2 === 1) {
         cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
-      });
-    }
+      }
+    });
   });
 
-  if (tasks.length > 0) {
-    worksheet.autoFilter = {
+  // Grand Total row on Summary sheet
+  const grandRate = totals.total > 0 ? `${Math.round((totals.completed / totals.total) * 100)}%` : '0%';
+  const totalRow = summarySheet.addRow({
+    sno: '',
+    department: 'GRAND TOTAL',
+    total: totals.total,
+    main: totals.main,
+    subtasks: totals.subtasks,
+    pending: totals.pending,
+    inProgress: totals.inProgress,
+    inReview: totals.inReview,
+    completed: totals.completed,
+    rejected: totals.rejected,
+    overdue: totals.overdue,
+    completionRate: grandRate,
+  });
+  totalRow.height = 24;
+  totalRow.eachCell((cell, colNumber) => {
+    cell.font = { name: 'Arial', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    cell.fill = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    cell.alignment = { vertical: 'middle', horizontal: colNumber === 2 ? 'left' : 'center' };
+    cell.border = {
+      top: { style: 'medium', color: { argb: 'FF0F172A' } },
+      bottom: { style: 'double', color: { argb: 'FF0F172A' } },
+    };
+  });
+
+  if (sortedDepartments.length > 0) {
+    summarySheet.autoFilter = {
       from: { row: 5, column: 1 },
-      to: { row: 5 + tasks.length, column: 11 },
+      to: { row: 5 + sortedDepartments.length, column: 12 },
     };
   }
+
+  // Subsequent Sheets: One worksheet per Department
+  deptEntries.forEach(({ dept, deptTasks, mainCount, subCount, completedCount, overdueCount }) => {
+    const safeName = getSafeSheetName(dept, usedSheetNames);
+    const deptSheet = workbook.addWorksheet(safeName, { views: [{ showGridLines: true }] });
+    populateTaskRegisterSheet(
+      deptSheet,
+      `CT UNIVERSITY — ${dept.toUpperCase()}`,
+      `Tasks: ${deptTasks.length} (Main: ${mainCount}, Subtasks: ${subCount})  •  Completed: ${completedCount}  •  Overdue: ${overdueCount}  •  Generated: ${getFormattedDateTime()}`,
+      deptTasks
+    );
+  });
 
   const buffer = await workbook.xlsx.writeBuffer();
   downloadBlob(new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `${filenameBase}.xlsx`);

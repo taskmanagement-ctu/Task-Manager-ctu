@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useState } from 'react';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
 import './PageSelector.css';
 
 interface PageSelectorProps {
@@ -70,6 +71,17 @@ const PageSelector: React.FC<PageSelectorProps> = ({
       className={`page-selector-bar ${compact ? 'compact' : ''} ${className}`.trim()}
       style={style}
     >
+      <button
+        type="button"
+        className="page-selector-arrow-btn"
+        aria-label="Previous page"
+        title="Previous page"
+        disabled={disabled || currentPage <= 1}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onPageChange(Math.max(1, currentPage - 1))}
+      >
+        <ChevronLeft size={16} />
+      </button>
       <label className="page-selector-label" htmlFor={inputId}>
         Go to page
       </label>
@@ -103,6 +115,17 @@ const PageSelector: React.FC<PageSelectorProps> = ({
         onMouseDown={(e) => e.preventDefault()}
       >
         Go
+      </button>
+      <button
+        type="button"
+        className="page-selector-arrow-btn"
+        aria-label="Next page"
+        title="Next page"
+        disabled={disabled || currentPage >= totalPages}
+        onMouseDown={(e) => e.preventDefault()}
+        onClick={() => onPageChange(Math.min(totalPages, currentPage + 1))}
+      >
+        <ChevronRight size={16} />
       </button>
     </form>
   );

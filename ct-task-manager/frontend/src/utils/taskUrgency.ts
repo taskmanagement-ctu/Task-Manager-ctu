@@ -117,7 +117,7 @@ export const getUrgencyColor = (urgency: Urgency): string => {
     case 'RED': return '#ef4444'; // Tailwind red-500
     case 'YELLOW': return '#eab308'; // Tailwind yellow-500
     case 'GREEN': return '#22c55e'; // Tailwind green-500
-    case 'OVERDUE': return '#64748B'; // Slate Grey
+    case 'OVERDUE': return '#757b81ff';
     default: return '#6b7280'; // gray
   }
 };
