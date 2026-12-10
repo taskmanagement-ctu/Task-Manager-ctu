@@ -189,7 +189,7 @@
 }
 
 .sa-kpi-card.overdue .sa-kpi-icon.muted {
-  background-color: 757b81ff;
+  background-color: rgba(255, 255, 255, 0.2);
   color: #ffffff;
 }
 
@@ -604,6 +604,7 @@
 .sa-status-badge.rejected { background-color: #fef2f2; color: #dc2626; }
 .sa-status-badge.inreview { background-color: #f5f3ff; color: #6d28d9; }
 .sa-status-badge.inprogress { background-color: #eef2ff; color: #4338ca; }
+.sa-status-badge.onhold { background-color: #ccfbf1; color: #0f766e; }
 .sa-status-badge.pending { background-color: #fffbeb; color: #b45309; }
 
 .sa-date-cell {

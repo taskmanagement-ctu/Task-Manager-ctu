@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { Search, ChevronDown, ChevronUp, Paperclip, FileText, Star, Building2, MessageSquare, Video, Plus, Check, X, Layers, ArrowLeft, ExternalLink, Trash2, User, Users, Clock, AlignLeft, FileSpreadsheet, Image as ImageIcon, File as FileIcon, Download, Loader2, CheckCircle2, FolderUp, AlertCircle, Send, Calendar, CalendarPlus, Edit3, CheckCheck, XCircle, Info, Zap, Play, RotateCcw } from 'lucide-react';
+import { Search, ChevronDown, ChevronUp, Paperclip, FileText, Star, Building2, MessageSquare, Video, Plus, Check, X, Layers, ArrowLeft, ExternalLink, Trash2, User, Users, Clock, AlignLeft, FileSpreadsheet, Image as ImageIcon, File as FileIcon, Download, Loader2, CheckCircle2, FolderUp, AlertCircle, Send, Calendar, CalendarPlus, Edit3, CheckCheck, XCircle, Info, Zap, Play, RotateCcw, PauseCircle, PlayCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { calculateUrgency, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
@@ -1115,9 +1115,11 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const canEdit = (isCreator || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   
   const canAssign = (currentUser.role === 'super_admin' || currentUser.role === 'department_admin') && 
-    task.status !== 'submitted_for_review' && task.status !== 'approved';
+    task.status !== 'submitted_for_review' && task.status !== 'approved' && task.status !== 'on_hold';
   
   const canDelete = isSuperAdmin || isCreator;
+  const isOnHold = task.status === 'on_hold';
+  const canHoldResume = (isCreator || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   // Only the assigned performer can upload, add or delete deliverables, and only while task is in-progress/pending/rejected
   const canManageDeliverables = canPerformStaffActions && ['pending', 'in_progress', 'rejected'].includes(task.status);
   const isWithinGracePeriod = task.status === 'submitted_for_review' && graceTimeRemainingMs > 0;
@@ -1136,12 +1138,139 @@ const TaskModal: React.FC<TaskModalProps> = ({
     task.extensionRequest.requestedBy &&
     (task.extensionRequest.status === 'pending' || task.extensionRequest.status === 'endorsed')
   );
-  const canRequestExtension = canPerformStaffActions && !hasPendingExtension && task.status !== 'completed' && task.status !== 'approved';
+  const canRequestExtension = canPerformStaffActions && !hasPendingExtension && !isOnHold && task.status !== 'completed' && task.status !== 'approved';
   const isCreatorSuperAdmin = Boolean(
     task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
   );
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
+  const [showHoldModal, setShowHoldModal] = useState<boolean>(false);
+  const [holdReason, setHoldReason] = useState<string>('');
+  const [holdSubtasks, setHoldSubtasks] = useState<boolean>(true);
+  const [isHoldingTask, setIsHoldingTask] = useState<boolean>(false);
+  const [holdError, setHoldError] = useState<string>('');
+
+  const [showResumeModal, setShowResumeModal] = useState<boolean>(false);
+  const [resumeDeadlineMode, setResumeDeadlineMode] = useState<'auto_shift' | 'keep' | 'manual'>('auto_shift');
+  const [resumeDeadlineInput, setResumeDeadlineInput] = useState<string>('');
+  const [resumeReason, setResumeReason] = useState<string>('');
+  const [resumeSubtasks, setResumeSubtasks] = useState<boolean>(true);
+  const [isResumingTask, setIsResumingTask] = useState<boolean>(false);
+  const [resumeError, setResumeError] = useState<string>('');
+
+  const getHoldMetrics = () => {
+    const pausedAt = task.pausedAt ? new Date(task.pausedAt) : null;
+    const holdMs = pausedAt && !isNaN(pausedAt.getTime()) ? Math.max(0, Date.now() - pausedAt.getTime()) : 0;
+    const totalHours = Math.floor(holdMs / (1000 * 60 * 60));
+    const totalDays = Math.floor(holdMs / (1000 * 60 * 60 * 24));
+    const shiftDays = holdMs >= 12 * 60 * 60 * 1000 ? Math.max(1, Math.round(holdMs / (1000 * 60 * 60 * 24))) : 0;
+
+    const oldDeadline = new Date(task.deadline);
+    const autoShiftedDate = !isNaN(oldDeadline.getTime())
+      ? new Date(
+          shiftDays > 0
+            ? new Date(oldDeadline.getTime()).setDate(oldDeadline.getDate() + shiftDays)
+            : oldDeadline.getTime() + holdMs
+        )
+      : new Date();
+
+    const durationLabel =
+      totalDays >= 1
+        ? `${totalDays} day${totalDays !== 1 ? 's' : ''}${totalHours % 24 > 0 ? `, ${totalHours % 24} hr${totalHours % 24 !== 1 ? 's' : ''}` : ''}`
+        : totalHours >= 1
+          ? `${totalHours} hr${totalHours !== 1 ? 's' : ''}`
+          : 'Less than 1 hour';
+
+    return {
+      holdMs,
+      shiftDays,
+      durationLabel,
+      originalInput: formatToLocalDateTimeInput(task.deadline),
+      autoShiftedInput: formatToLocalDateTimeInput(autoShiftedDate)
+    };
+  };
+
+  const handleOpenHoldModal = () => {
+    if (!canHoldResume || loading || isOnHold) return;
+    setHoldReason('');
+    setHoldSubtasks(true);
+    setHoldError('');
+    setShowHoldModal(true);
+  };
+
+  const handleConfirmHoldTask = async () => {
+    try {
+      setIsHoldingTask(true);
+      setHoldError('');
+      const res = await api.holdTask(task._id, {
+        reason: holdReason.trim() || undefined,
+        holdSubtasks
+      });
+      if (res.success && res.data?.task) {
+        setTask(res.data.task);
+        if (!task.isSubtask) {
+          fetchSubtasks();
+        }
+        setShowHoldModal(false);
+        refreshTaskData();
+      } else {
+        setHoldError(res.message || 'Failed to put task on hold.');
+      }
+    } catch (err: any) {
+      setHoldError(err.message || 'Failed to put task on hold.');
+    } finally {
+      setIsHoldingTask(false);
+    }
+  };
+
+  const handleOpenResumeModal = () => {
+    if (!canHoldResume || loading || !isOnHold) return;
+    const { shiftDays, originalInput, autoShiftedInput } = getHoldMetrics();
+    const shouldAutoShift = shiftDays > 0;
+    setResumeDeadlineMode(shouldAutoShift ? 'auto_shift' : 'keep');
+    setResumeDeadlineInput(shouldAutoShift ? autoShiftedInput : originalInput);
+    setResumeReason('');
+    setResumeSubtasks(true);
+    setResumeError('');
+    setShowResumeModal(true);
+  };
+
+  const handleConfirmResumeTask = async () => {
+    if (!resumeDeadlineInput) {
+      setResumeError('Please select a deadline or choose Keep Original Deadline.');
+      return;
+    }
+    const parsed = new Date(resumeDeadlineInput);
+    if (isNaN(parsed.getTime())) {
+      setResumeError('Please enter a valid deadline date and time.');
+      return;
+    }
+    try {
+      setIsResumingTask(true);
+      setResumeError('');
+      const { originalInput } = getHoldMetrics();
+      const deadlineChanged = resumeDeadlineInput !== originalInput;
+      const res = await api.resumeTask(task._id, {
+        newDeadline: deadlineChanged ? parsed.toISOString() : undefined,
+        reason: resumeReason.trim() || undefined,
+        resumeSubtasks
+      });
+      if (res.success && res.data?.task) {
+        setTask(res.data.task);
+        if (!task.isSubtask) {
+          fetchSubtasks();
+        }
+        setShowResumeModal(false);
+        refreshTaskData();
+      } else {
+        setResumeError(res.message || 'Failed to resume task.');
+      }
+    } catch (err: any) {
+      setResumeError(err.message || 'Failed to resume task.');
+    } finally {
+      setIsResumingTask(false);
+    }
+  };
 
   const handleDeleteTaskModal = () => {
     if (!canDelete || loading) return;
@@ -1322,6 +1451,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
       case 'submitted_for_review': return { bg: '#e0e7ff', color: '#3730a3', text: 'SUBMITTED FOR REVIEW' };
       case 'approved': return { bg: '#d1fae5', color: '#065f46', text: 'APPROVED' };
       case 'rejected': return { bg: '#fee2e2', color: '#991b1b', text: 'REJECTED' };
+      case 'on_hold': return { bg: '#ccfbf1', color: '#0f766e', text: 'ON HOLD' };
       default: return { bg: '#f1f5f9', color: '#475569', text: status.replace(/_/g, ' ').toUpperCase() };
     }
   };
@@ -1490,6 +1620,59 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     )}
                   </button>
                 )}
+                {canHoldResume && (
+                  isOnHold ? (
+                    <button
+                      type="button"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.4rem",
+                        backgroundColor: "#14b8a6",
+                        color: "#ffffff",
+                        border: "none",
+                        padding: "0.45rem 0.85rem",
+                        borderRadius: "8px",
+                        fontSize: "0.82rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        boxShadow: "0 2px 4px rgba(20, 184, 166, 0.25)",
+                        transition: "all 0.15s ease"
+                      }}
+                      onClick={handleOpenResumeModal}
+                      title="Resume task and re-enable reminder mails"
+                      disabled={loading || isResumingTask}
+                    >
+                      <PlayCircle size={14} />
+                      <span>Resume Task</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      style={{
+                        display: "inline-flex",
+                        alignItems: "center",
+                        gap: "0.4rem",
+                        backgroundColor: "#f0fdfa",
+                        color: "#0f766e",
+                        border: "1px solid #99f6e4",
+                        padding: "0.45rem 0.85rem",
+                        borderRadius: "8px",
+                        fontSize: "0.82rem",
+                        fontWeight: 600,
+                        cursor: "pointer",
+                        boxShadow: "0 1px 2px rgba(13, 148, 136, 0.08)",
+                        transition: "all 0.15s ease"
+                      }}
+                      onClick={handleOpenHoldModal}
+                      title="Put task On Hold and pause reminder mails"
+                      disabled={loading || isHoldingTask}
+                    >
+                      <PauseCircle size={14} />
+                      <span>Put on Hold</span>
+                    </button>
+                  )
+                )}
                 {canDelete && (
                   <button
                     type="button"
@@ -1522,6 +1705,43 @@ const TaskModal: React.FC<TaskModalProps> = ({
             {task.isSubtask && task.parentTaskId && (
               <div style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '1rem', display: 'flex', alignItems: 'center', gap: '0.25rem' }}>
                 <span style={{ fontWeight: 600 }}>Subtask of:</span> #{task.parentTaskId.taskId} - {task.parentTaskId.title}
+              </div>
+            )}
+
+            {isOnHold && (
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'flex-start',
+                  gap: '0.75rem',
+                  backgroundColor: '#f2fcfb',
+                  border: '1px solid #99f6e4',
+                  borderLeft: '4px solid #2dd4bf',
+                  borderRadius: '10px',
+                  padding: '0.9rem 1rem',
+                  marginBottom: '1rem'
+                }}
+              >
+                <PauseCircle size={20} color="#0d9488" style={{ flexShrink: 0, marginTop: '2px' }} />
+                <div style={{ flex: 1 }}>
+                  <div style={{ fontWeight: 700, color: '#0f766e', fontSize: '0.92rem' }}>
+                    Task is currently On Hold
+                  </div>
+                  <div style={{ fontSize: '0.82rem', color: '#115e59', marginTop: '0.2rem', lineHeight: 1.45 }}>
+                    Automated 3-day and daily overdue reminder mails for this task are paused until it is resumed.
+                    {task.previousStatus && (
+                      <> Previous status: <strong>{task.previousStatus.replace(/_/g, ' ').toUpperCase()}</strong>.</>
+                    )}
+                    {task.pausedAt && (
+                      <> Held since {formatDateTimeDDMMYYYY(task.pausedAt)}{task.pausedBy?.name ? ` by ${task.pausedBy.name}` : ''}.</>
+                    )}
+                  </div>
+                  {task.pauseReason && (
+                    <div style={{ fontSize: '0.82rem', color: '#0f766e', marginTop: '0.35rem', fontWeight: 500 }}>
+                      <strong>Reason:</strong> {task.pauseReason}
+                    </div>
+                  )}
+                </div>
               </div>
             )}
 
@@ -2587,7 +2807,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                             backgroundColor: '#ffffff', 
                             borderRadius: '8px', 
                             border: '1px solid #e2e8f0',
-                            borderLeft: `4px solid ${st.status === 'approved' ? '#10b981' : st.status === 'rejected' ? '#ef4444' : st.status === 'submitted_for_review' ? '#f59e0b' : '#3b82f6'}`,
+                            borderLeft: `4px solid ${st.status === 'approved' ? '#10b981' : st.status === 'rejected' ? '#ef4444' : st.status === 'on_hold' ? '#2dd4bf' : st.status === 'submitted_for_review' ? '#f59e0b' : '#3b82f6'}`,
                             boxShadow: '0 2px 4px rgba(15, 23, 42, 0.04)',
                             display: 'flex',
                             flexDirection: 'column',
@@ -2604,7 +2824,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                                 </span>
                               )}
                             </div>
-                            <span className={`tm-status-pill status-${st.status}`} style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', borderRadius: '12px', fontWeight: 600, textTransform: 'capitalize', backgroundColor: st.status === 'approved' ? '#dcfce7' : st.status === 'rejected' ? '#fee2e2' : '#e0e7ff', color: st.status === 'approved' ? '#166534' : st.status === 'rejected' ? '#991b1b' : '#3730a3' }}>
+                            <span className={`tm-status-pill status-${st.status}`} style={{ fontSize: '0.72rem', padding: '0.2rem 0.55rem', borderRadius: '12px', fontWeight: 600, textTransform: 'capitalize', backgroundColor: st.status === 'approved' ? '#dcfce7' : st.status === 'rejected' ? '#fee2e2' : st.status === 'on_hold' ? '#ccfbf1' : '#e0e7ff', color: st.status === 'approved' ? '#166534' : st.status === 'rejected' ? '#991b1b' : st.status === 'on_hold' ? '#0f766e' : '#3730a3' }}>
                               {st.status?.replace(/_/g, ' ')}
                             </span>
                           </div>
@@ -3628,6 +3848,252 @@ const TaskModal: React.FC<TaskModalProps> = ({
           </div>
         </div>
       )}
+
+      {/* Put on Hold Confirmation Dialog */}
+      {showHoldModal && (
+        <div className="tm-dialog-overlay" onClick={() => !isHoldingTask && setShowHoldModal(false)}>
+          <div className="tm-dialog-box" style={{ maxWidth: '470px', width: '92%' }} onClick={e => e.stopPropagation()}>
+            <div className="tm-dialog-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                <PauseCircle size={18} color="#0d9488" />
+                <h3 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 700, color: '#0f172a' }}>
+                  Put Task On Hold
+                </h3>
+              </div>
+              <button
+                type="button"
+                className="tm-dialog-close-btn"
+                onClick={() => setShowHoldModal(false)}
+                disabled={isHoldingTask}
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div className="tm-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              <div style={{ backgroundColor: '#f2fcfb', border: '1px solid #99f6e4', borderRadius: '8px', padding: '0.75rem', fontSize: '0.84rem', color: '#115e59', lineHeight: 1.45 }}>
+                Task <strong>#{task.taskId}</strong> will move from <strong>{task.status.replace(/_/g, ' ').toUpperCase()}</strong> to <strong>ON HOLD</strong>. Automated 3-day and daily overdue reminder mails will stop until resumed.
+              </div>
+
+              <div>
+                <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
+                  Reason / Note (Optional)
+                </label>
+                <textarea
+                  rows={2}
+                  value={holdReason}
+                  onChange={e => setHoldReason(e.target.value)}
+                  placeholder="e.g., Awaiting committee approval or schedule confirmation..."
+                  style={{ width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem', fontFamily: 'inherit', resize: 'vertical' }}
+                />
+              </div>
+
+              {!task.isSubtask && subtasks.some(st => !['completed', 'approved', 'on_hold'].includes(st.status)) && (
+                <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.83rem', color: '#334155', cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={holdSubtasks}
+                    onChange={e => setHoldSubtasks(e.target.checked)}
+                  />
+                  <span>Also place active subtasks On Hold (stops their reminder mails too)</span>
+                </label>
+              )}
+
+              {holdError && (
+                <div className="tm-file-alert error">
+                  <div className="tm-alert-content">
+                    <AlertCircle size={13} className="tm-alert-icon" />
+                    <span>{holdError}</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="tm-dialog-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+              <button
+                type="button"
+                className="tm-btn-cancel"
+                onClick={() => setShowHoldModal(false)}
+                disabled={isHoldingTask}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                style={{ backgroundColor: '#14b8a6', color: '#ffffff', fontWeight: 700, padding: '0.6rem 1.2rem', display: 'inline-flex', alignItems: 'center', gap: '0.45rem', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                onClick={handleConfirmHoldTask}
+                disabled={isHoldingTask}
+              >
+                {isHoldingTask ? <Loader2 size={14} className="tm-spin" /> : <PauseCircle size={14} />}
+                <span>Confirm Put on Hold</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Resume Task Dialog (Auto-Shift Deadline + Manual Override) */}
+      {showResumeModal && (() => {
+        const { shiftDays, durationLabel, originalInput, autoShiftedInput } = getHoldMetrics();
+        const isDeadlineModified = Boolean(resumeDeadlineInput && resumeDeadlineInput !== originalInput);
+
+        return (
+          <div className="tm-dialog-overlay" onClick={() => !isResumingTask && setShowResumeModal(false)}>
+            <div className="tm-dialog-box" style={{ maxWidth: '500px', width: '92%' }} onClick={e => e.stopPropagation()}>
+              <div className="tm-dialog-header" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
+                  <PlayCircle size={18} color="#0d9488" />
+                  <h3 style={{ margin: 0, fontSize: '1.02rem', fontWeight: 700, color: '#0f172a' }}>
+                    Resume Task #{task.taskId}
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  className="tm-dialog-close-btn"
+                  onClick={() => setShowResumeModal(false)}
+                  disabled={isResumingTask}
+                >
+                  <X size={16} />
+                </button>
+              </div>
+
+              <div className="tm-dialog-body" style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
+                <div style={{ backgroundColor: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', padding: '0.75rem', fontSize: '0.83rem', color: '#334155', lineHeight: 1.5 }}>
+                  <div>
+                    <strong>Hold Duration:</strong> {durationLabel} • <strong>Will Restore To:</strong>{' '}
+                    <span style={{ color: '#0f766e', fontWeight: 700 }}>
+                      {(task.previousStatus || 'pending').replace(/_/g, ' ').toUpperCase()}
+                    </span>
+                  </div>
+                  <div style={{ marginTop: '0.2rem', color: '#64748b' }}>
+                    Original Deadline: <strong>{formatDateTimeDDMMYYYY(task.deadline)}</strong>
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: '0.45rem' }}>
+                    Deadline Adjustment
+                  </label>
+                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginBottom: '0.65rem' }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResumeDeadlineMode('auto_shift');
+                        setResumeDeadlineInput(autoShiftedInput);
+                      }}
+                      style={{
+                        flex: '1 1 auto',
+                        padding: '0.45rem 0.7rem',
+                        borderRadius: '7px',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        border: resumeDeadlineMode === 'auto_shift' ? '1px solid #14b8a6' : '1px solid #cbd5e1',
+                        backgroundColor: resumeDeadlineMode === 'auto_shift' ? '#f0fdfa' : '#ffffff',
+                        color: resumeDeadlineMode === 'auto_shift' ? '#0f766e' : '#475569'
+                      }}
+                    >
+                      Auto-Shift ({shiftDays > 0 ? `+${shiftDays}d` : 'exact hold'})
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setResumeDeadlineMode('keep');
+                        setResumeDeadlineInput(originalInput);
+                      }}
+                      style={{
+                        flex: '1 1 auto',
+                        padding: '0.45rem 0.7rem',
+                        borderRadius: '7px',
+                        fontSize: '0.8rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                        border: resumeDeadlineMode === 'keep' ? '1px solid #14b8a6' : '1px solid #cbd5e1',
+                        backgroundColor: resumeDeadlineMode === 'keep' ? '#f0fdfa' : '#ffffff',
+                        color: resumeDeadlineMode === 'keep' ? '#0f766e' : '#475569'
+                      }}
+                    >
+                      Keep Original Deadline
+                    </button>
+                  </div>
+
+                  <label style={{ display: 'block', fontSize: '0.78rem', fontWeight: 600, color: '#475569', marginBottom: '0.3rem' }}>
+                    Resumed Deadline (Manual Input / Edit)
+                  </label>
+                  <input
+                    type="datetime-local"
+                    value={resumeDeadlineInput}
+                    onChange={e => {
+                      setResumeDeadlineInput(e.target.value);
+                      setResumeDeadlineMode('manual');
+                    }}
+                    style={{ width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid #99f6e4', fontSize: '0.86rem', backgroundColor: '#ffffff' }}
+                  />
+                  <div style={{ fontSize: '0.76rem', color: isDeadlineModified ? '#0d9488' : '#64748b', marginTop: '0.3rem', fontWeight: 500 }}>
+                    {isDeadlineModified
+                      ? `Updated deadline: ${formatDateTimeDDMMYYYY(new Date(resumeDeadlineInput))}`
+                      : 'Original deadline will be kept unchanged.'}
+                  </div>
+                </div>
+
+                <div>
+                  <label style={{ display: 'block', fontSize: '0.82rem', fontWeight: 600, color: '#334155', marginBottom: '0.35rem' }}>
+                    Resume Note (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    value={resumeReason}
+                    onChange={e => setResumeReason(e.target.value)}
+                    placeholder="e.g., Approval received, resuming work"
+                    style={{ width: '100%', padding: '0.55rem 0.7rem', borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '0.85rem' }}
+                  />
+                </div>
+
+                {!task.isSubtask && subtasks.some(st => st.status === 'on_hold') && (
+                  <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.83rem', color: '#334155', cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={resumeSubtasks}
+                      onChange={e => setResumeSubtasks(e.target.checked)}
+                    />
+                    <span>Also resume held subtasks (adjusting their deadlines proportionally)</span>
+                  </label>
+                )}
+
+                {resumeError && (
+                  <div className="tm-file-alert error">
+                    <div className="tm-alert-content">
+                      <AlertCircle size={13} className="tm-alert-icon" />
+                      <span>{resumeError}</span>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <div className="tm-dialog-footer" style={{ display: 'flex', justifyContent: 'flex-end', gap: '0.6rem' }}>
+                <button
+                  type="button"
+                  className="tm-btn-cancel"
+                  onClick={() => setShowResumeModal(false)}
+                  disabled={isResumingTask}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  style={{ backgroundColor: '#14b8a6', color: '#ffffff', fontWeight: 700, padding: '0.6rem 1.25rem', display: 'inline-flex', alignItems: 'center', gap: '0.45rem', borderRadius: '8px', border: 'none', cursor: 'pointer' }}
+                  onClick={handleConfirmResumeTask}
+                  disabled={isResumingTask}
+                >
+                  {isResumingTask ? <Loader2 size={14} className="tm-spin" /> : <PlayCircle size={14} />}
+                  <span>Resume Task</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* In-App Verification Modal to Delete Task */}
       <ConfirmDeleteModal 

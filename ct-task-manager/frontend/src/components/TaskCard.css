@@ -150,6 +150,7 @@
 .tc-pill-red { background-color: #fee2e2; color: #b91c1c; }
 .tc-pill-green { background-color: #d1fae5; color: #047857; }
 .tc-pill-blue { background-color: #dbeafe; color: #1d4ed8; }
+.tc-pill-teal { background-color: #ccfbf1; color: #0f766e; }
 .tc-pill-gray { background-color: #f1f5f9; color: #475569; }
 
 /* ─── Title ─── */
@@ -1046,6 +1047,11 @@
 .tc-subtask-pill-pending {
   background: #f1f5f9;
   color: #475569;
+}
+
+.tc-subtask-pill-on_hold {
+  background: #ccfbf1;
+  color: #0f766e;
 }
 
 .tc-spinner {

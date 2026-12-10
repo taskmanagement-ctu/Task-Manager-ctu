@@ -13,6 +13,7 @@ interface TaskCardProps {
   onCreateSubtask?: () => void;
   onOpenChat?: (task: any) => void;
   forceExpanded?: boolean | null;
+  forceOverdueStyle?: boolean;
   availableAssignees?: any[];
   onSubtaskCreated?: () => void;
   onTaskDeleted?: () => void;
@@ -40,6 +41,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
   onCreateSubtask: _onCreateSubtask,
   onOpenChat,
   forceExpanded,
+  forceOverdueStyle = false,
   availableAssignees = [],
   onSubtaskCreated,
   onTaskDeleted,
@@ -276,7 +278,8 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
   const isCompleted = task.status === 'completed' || task.status === 'approved';
   const isSubmitted = task.status === 'submitted_for_review';
-  const canAddSubtask = !task.isSubtask && !isCompleted && (
+  const isOnHold = task.status === 'on_hold';
+  const canAddSubtask = !task.isSubtask && !isCompleted && !isOnHold && (
     currentUser?.role === 'super_admin' ||
     currentUser?.role === 'department_admin'
   );
@@ -286,14 +289,19 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const hasDeck = !task.isSubtask && subtaskCount > 0;
 
   // Calculate urgency from deadline (frozen at submission/completion if submitted/completed)
-  const urgency = calculateUrgency(task);
+  const rawUrgency = calculateUrgency(task);
+  const urgency = isOnHold
+    ? 'ON_HOLD'
+    : forceOverdueStyle && !isCompleted
+      ? 'OVERDUE'
+      : rawUrgency;
   const cardStyle = getUrgencyCardStyle(urgency);
   const urgencyLabel = getUrgencyLabel(urgency);
   const urgencyColor = getUrgencyColor(urgency);
 
-  const isOverdue = !isCompleted && !isSubmitted && urgency === 'OVERDUE';
+  const isOverdue = !isCompleted && !isOnHold && (forceOverdueStyle || (!isSubmitted && urgency === 'OVERDUE'));
 
-  // Status pill styling: Always display actual lifecycle status (Pending, In Progress, In Review, Approved, Completed, Rejected)
+  // Status pill styling: Always display actual lifecycle status (Pending, In Progress, In Review, On Hold, Approved, Completed, Rejected)
   // The urgency badge on the left already indicates ● OVERDUE or priority level, so this pill reflects the actual task state without duplicate "Overdue" text.
   let pillClass = 'tc-pill-gray';
   let statusText = 'Pending';
@@ -301,6 +309,9 @@ const TaskCard: React.FC<TaskCardProps> = ({
   if (isCompleted) {
     pillClass = 'tc-pill-green';
     statusText = task.status === 'approved' ? 'Approved' : 'Completed';
+  } else if (isOnHold) {
+    pillClass = 'tc-pill-teal';
+    statusText = 'On Hold';
   } else if (task.status === 'submitted_for_review') {
     pillClass = 'tc-pill-blue';
     statusText = 'In Review';
@@ -352,7 +363,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
   // Format deadline for UI
   const formatDeadline = (dateString: string) => {
-    if (isCompleted) {
+    if (isCompleted || isOnHold) {
       return formatDateDDMMYYYY(dateString);
     }
 
@@ -439,20 +450,40 @@ const TaskCard: React.FC<TaskCardProps> = ({
           </div>
 
           <div className="tc-header-right">
-            <div className="tc-urgency-badge">
+            <div
+              className="tc-urgency-badge"
+              style={
+                urgency === 'ON_HOLD'
+                  ? {
+                      backgroundColor: '#ccfbf1',
+                      color: '#0f766e',
+                      padding: '0.16rem 0.55rem',
+                      borderRadius: '9999px',
+                      border: '1px solid #99f6e4'
+                    }
+                  : undefined
+              }
+            >
               <span
                 className="tc-priority-dot"
                 style={{
                   width: '7px',
                   height: '7px',
                   borderRadius: '50%',
-                  backgroundColor: urgencyColor,
+                  backgroundColor: urgency === 'ON_HOLD' ? '#14b8a6' : urgencyColor,
                   display: 'inline-block',
-                  boxShadow: `0 0 6px ${urgencyColor}40`
+                  boxShadow: urgency === 'ON_HOLD' ? 'none' : `0 0 6px ${urgencyColor}40`
                 }}
               />
-              <span style={{ fontSize: '0.68rem', fontWeight: 700, color: urgencyColor, textTransform: 'uppercase' }}>
-                {urgencyLabel}
+              <span
+                style={{
+                  fontSize: '0.68rem',
+                  fontWeight: 700,
+                  color: urgency === 'ON_HOLD' ? '#0f766e' : urgencyColor,
+                  textTransform: 'uppercase'
+                }}
+              >
+                {urgency === 'ON_HOLD' ? 'Mails Paused' : urgencyLabel}
               </span>
             </div>
 

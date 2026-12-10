@@ -274,7 +274,12 @@ export interface Task {
   assignmentMode?: 'individual' | 'shared';
   deadline: string;
   priority?: 'low' | 'medium' | 'high' | null;
-  status: 'pending' | 'in_progress' | 'completed' | 'submitted_for_review' | 'approved' | 'rejected';
+  status: 'pending' | 'in_progress' | 'completed' | 'submitted_for_review' | 'approved' | 'rejected' | 'on_hold';
+  previousStatus?: 'pending' | 'in_progress' | 'completed' | 'submitted_for_review' | 'approved' | 'rejected' | null;
+  pausedAt?: string | null;
+  pausedBy?: any;
+  pauseReason?: string | null;
+  mailNotificationsPaused?: boolean;
   isSubtask?: boolean;
   workflowType?: string;
   reviewStage?: string;
@@ -901,6 +906,7 @@ export const api = {
         pending: number;
         inProgress: number;
         inReview: number;
+        onHold?: number;
         completed: number;
         rejected: number;
         overdue: number;
@@ -947,6 +953,22 @@ export const api = {
 
   directExtendDeadline: async (id: string, data: { newDeadline: string; reason?: string }): Promise<{ success: boolean; message: string; data?: any }> => {
     return fetchWithAuth(`/api/tasks/${id}/extend-deadline`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  },
+
+  holdTask: async (id: string, data: { reason?: string; holdSubtasks?: boolean }): Promise<{ success: boolean; message: string; data?: { task: any } }> => {
+    return fetchWithAuth(`/api/tasks/${id}/hold`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data),
+    });
+  },
+
+  resumeTask: async (id: string, data: { newDeadline?: string; reason?: string; resumeSubtasks?: boolean }): Promise<{ success: boolean; message: string; data?: { task: any } }> => {
+    return fetchWithAuth(`/api/tasks/${id}/resume`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(data),

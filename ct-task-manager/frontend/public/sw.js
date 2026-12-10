@@ -1,4 +1,4 @@
-const CACHE_NAME = 'ctu-taskdesk-pwa-v8';
+const CACHE_NAME = 'ctu-taskdesk-pwa-v10';
 const STATIC_ASSETS = [
   '/',
   '/index.html',

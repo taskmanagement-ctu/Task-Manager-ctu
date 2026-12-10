@@ -358,6 +358,7 @@ export const createTask = async (req: Request, res: Response) => {
 };
 
 const COMPLETED_TASK_STATUSES = ['completed', 'approved'];
+const OVERDUE_EXCLUDED_STATUSES = [...COMPLETED_TASK_STATUSES, 'on_hold'];
 
 const populateTaskQuery = (taskQuery: any) =>
   taskQuery
@@ -368,6 +369,7 @@ const populateTaskQuery = (taskQuery: any) =>
     .populate('reviewRequestedBy', 'name role department universityId email')
     .populate('ratedBy', 'name role universityId')
     .populate('ratedUser', 'name role department universityId')
+    .populate('pausedBy', 'name role universityId')
     .populate('parentTaskId', 'taskId title')
     .populate('extensionRequest.requestedBy', 'name role department universityId email')
     .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
@@ -504,6 +506,7 @@ export const getSuperAdminDashboardStats = async (req: Request, res: Response) =
       pending: 0,
       inProgress: 0,
       inReview: 0,
+      onHold: 0,
       completed: 0,
       rejected: 0,
       overdue: 0
@@ -517,11 +520,13 @@ export const getSuperAdminDashboardStats = async (req: Request, res: Response) =
     for (const task of allVisibleSlim as any[]) {
       const status = task.status;
       const isCompleted = COMPLETED_TASK_STATUSES.includes(status);
-      const isOverdue = !isCompleted && Boolean(task.deadline) && new Date(task.deadline) < now;
+      const isHeld = status === 'on_hold';
+      const isOverdue = !isCompleted && !isHeld && Boolean(task.deadline) && new Date(task.deadline) < now;
 
       if (status === 'pending') metrics.pending += 1;
       else if (status === 'in_progress') metrics.inProgress += 1;
       else if (status === 'submitted_for_review') metrics.inReview += 1;
+      else if (isHeld) metrics.onHold += 1;
       else if (isCompleted) metrics.completed += 1;
       else if (status === 'rejected') metrics.rejected += 1;
 
@@ -547,7 +552,7 @@ export const getSuperAdminDashboardStats = async (req: Request, res: Response) =
       entry.total += 1;
       if (isCompleted) {
         entry.completed += 1;
-      } else {
+      } else if (!isHeld) {
         entry.active += 1;
         if (status === 'pending') entry.pending += 1;
         else if (status === 'in_progress') entry.inProgress += 1;
@@ -665,7 +670,7 @@ export const getTasks = async (req: Request, res: Response) => {
     if (status && status !== 'All') {
       if (status === 'overdue') {
         appendAndCondition(query, {
-          status: { $nin: COMPLETED_TASK_STATUSES },
+          status: { $nin: OVERDUE_EXCLUDED_STATUSES },
           deadline: { $lt: new Date() }
         });
       } else {
@@ -676,7 +681,7 @@ export const getTasks = async (req: Request, res: Response) => {
 
     if (overdue === 'true' && status !== 'overdue') {
       appendAndCondition(query, {
-        status: { $nin: COMPLETED_TASK_STATUSES },
+        status: { $nin: OVERDUE_EXCLUDED_STATUSES },
         deadline: { $lt: new Date() }
       });
     }
@@ -887,6 +892,7 @@ export const getTaskById = async (req: Request, res: Response) => {
       .populate('reviewRequestedBy', 'name role department universityId email')
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
+      .populate('pausedBy', 'name role universityId')
       .populate('parentTaskId', 'taskId title')
       .populate('extensionRequest.requestedBy', 'name role department universityId email')
       .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
@@ -1119,6 +1125,10 @@ export const assignTask = async (req: Request, res: Response) => {
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ success: false, message: 'Task not found' });
 
+    if (task.status === 'on_hold') {
+      return res.status(400).json({ success: false, message: 'Task is currently On Hold. Resume it before reassigning.' });
+    }
+
     if (assignedTo === null) {
       // Unassign
       if (user.role === 'department_admin') {
@@ -1206,6 +1216,7 @@ export const assignTask = async (req: Request, res: Response) => {
       .populate('reviewRequestedBy', 'name role department universityId email')
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
+      .populate('pausedBy', 'name role universityId')
       .populate('parentTaskId', 'taskId title');
 
     // Notify the assigned/delegated user
@@ -1268,6 +1279,10 @@ export const updateTaskStatus = async (req: Request, res: Response) => {
 
     const task = await Task.findById(req.params.id);
     if (!task) return res.status(404).json({ success: false, message: 'Task not found' });
+
+    if (task.status === 'on_hold') {
+      return res.status(400).json({ success: false, message: 'Task is currently On Hold. Resume it before updating status.' });
+    }
 
     // Authorization
     if (user.role === 'staff') {
@@ -3038,10 +3053,12 @@ export const requestDeadlineExtension = async (req: Request, res: Response) => {
       });
     }
 
-    if (task.status === 'completed' || task.status === 'approved') {
+    if (task.status === 'completed' || task.status === 'approved' || task.status === 'on_hold') {
       return res.status(400).json({
         success: false,
-        message: 'Deadline extension cannot be requested for a completed or approved task.'
+        message: task.status === 'on_hold'
+          ? 'Deadline extension cannot be requested while the task is On Hold.'
+          : 'Deadline extension cannot be requested for a completed or approved task.'
       });
     }
 
@@ -3733,6 +3750,305 @@ export const directExtendDeadline = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error extending deadline directly:', error);
+    return res.status(500).json({ success: false, message: 'Server Error', error: error.message });
+  }
+};
+
+const collectTaskParticipantIds = (task: any, excludeUserId?: string): string[] => {
+  const ids = new Set<string>();
+  const addId = (val: any) => {
+    const idStr = (val?._id || val)?.toString();
+    if (idStr) ids.add(idStr);
+  };
+  addId(task.createdBy);
+  addId(task.assignedTo);
+  addId(task.delegatedTo);
+  if (Array.isArray(task.coAssignees)) {
+    task.coAssignees.forEach(addId);
+  }
+  if (excludeUserId) ids.delete(excludeUserId);
+  return Array.from(ids);
+};
+
+// PATCH /api/tasks/:id/hold
+export const holdTask = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { reason, holdSubtasks = true } = req.body || {};
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid task ID format.' });
+    }
+
+    const task = await Task.findById(id).populate('createdBy', '_id universityId role name');
+    if (!task) {
+      return res.status(404).json({ success: false, message: 'Task not found.' });
+    }
+
+    const isSuperAdmin = user.role === 'super_admin';
+    const creatorId = (task.createdBy as any)?._id?.toString() || task.createdBy?.toString();
+    const isCreator =
+      creatorId === user._id.toString() ||
+      Boolean((task.createdBy as any)?.universityId && (task.createdBy as any).universityId === user.universityId);
+
+    if (!isSuperAdmin && !isCreator) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden. Only the task creator or a Super Administrator can place this task On Hold.'
+      });
+    }
+
+    if (task.status === 'on_hold') {
+      return res.status(400).json({ success: false, message: 'Task is already On Hold.' });
+    }
+    if (COMPLETED_TASK_STATUSES.includes(task.status)) {
+      return res.status(400).json({ success: false, message: 'Completed or approved tasks cannot be put On Hold.' });
+    }
+
+    const now = new Date();
+    const trimmedReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
+
+    task.previousStatus = task.status as any;
+    task.status = 'on_hold';
+    task.pausedAt = now;
+    task.pausedBy = user._id;
+    task.pauseReason = trimmedReason;
+    task.mailNotificationsPaused = true;
+
+    task.comments = task.comments || [];
+    task.comments.push({
+      sender: user._id,
+      message: `⏸️ [Task On Hold] ${user.role === 'super_admin' ? 'Super Admin' : 'Admin'} (${user.name}) placed this task On Hold. Automated reminder emails for this task are paused.${trimmedReason ? ` Reason: "${trimmedReason}"` : ''}`,
+      channel: 'general',
+      attachments: [],
+      readBy: [user._id],
+      readAt: null,
+      createdAt: now
+    });
+
+    await task.save();
+
+    // Optionally cascade hold to active subtasks so automated mails pause across the full deck
+    if (!task.isSubtask && holdSubtasks) {
+      const activeSubtasks = await Task.find({
+        parentTaskId: task._id,
+        isSubtask: true,
+        status: { $nin: [...COMPLETED_TASK_STATUSES, 'on_hold'] }
+      });
+      for (const st of activeSubtasks) {
+        st.previousStatus = st.status as any;
+        st.status = 'on_hold';
+        st.pausedAt = now;
+        st.pausedBy = user._id;
+        st.pauseReason = trimmedReason;
+        st.mailNotificationsPaused = true;
+        await st.save();
+      }
+    }
+
+    for (const recId of collectTaskParticipantIds(task, user._id.toString())) {
+      createNotification(
+        recId,
+        'task_status_changed',
+        'Task Placed On Hold',
+        `Task #${task.taskId || ''} "${task.title}" was placed On Hold by ${user.name}.${trimmedReason ? ` Reason: ${trimmedReason}` : ''}`,
+        task._id,
+        user._id
+      );
+    }
+
+    const populated = await populateTaskQuery(Task.findById(task._id))
+      .populate('deadlineHistory.changedBy', 'name role department universityId email')
+      .populate('comments.sender', 'name role department universityId employeeId email');
+    const [assembled] = populated ? await assembleSubtasksForTasks([populated]) : [null];
+
+    return res.status(200).json({
+      success: true,
+      message: 'Task placed On Hold and automated reminder mails paused.',
+      data: { task: assembled }
+    });
+  } catch (error: any) {
+    console.error('Error putting task on hold:', error);
+    return res.status(500).json({ success: false, message: 'Server Error', error: error.message });
+  }
+};
+
+// PATCH /api/tasks/:id/resume
+export const resumeTask = async (req: Request, res: Response) => {
+  try {
+    const { id } = req.params;
+    const { newDeadline, reason, resumeSubtasks = true } = req.body || {};
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Unauthorized' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(id)) {
+      return res.status(400).json({ success: false, message: 'Invalid task ID format.' });
+    }
+
+    const task = await Task.findById(id).populate('createdBy', '_id universityId role name');
+    if (!task) {
+      return res.status(404).json({ success: false, message: 'Task not found.' });
+    }
+
+    const isSuperAdmin = user.role === 'super_admin';
+    const creatorId = (task.createdBy as any)?._id?.toString() || task.createdBy?.toString();
+    const isCreator =
+      creatorId === user._id.toString() ||
+      Boolean((task.createdBy as any)?.universityId && (task.createdBy as any).universityId === user.universityId);
+
+    if (!isSuperAdmin && !isCreator) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden. Only the task creator or a Super Administrator can resume this task.'
+      });
+    }
+
+    if (task.status !== 'on_hold') {
+      return res.status(400).json({ success: false, message: 'Task is not currently On Hold.' });
+    }
+
+    const now = new Date();
+    const oldDeadline = new Date(task.deadline);
+    let parsedNewDeadline = oldDeadline;
+    let deadlineDeltaMs = 0;
+    let deadlineUpdated = false;
+
+    if (newDeadline) {
+      const candidate = new Date(newDeadline);
+      if (isNaN(candidate.getTime())) {
+        return res.status(400).json({ success: false, message: 'Invalid deadline date provided.' });
+      }
+      if (candidate.getTime() !== oldDeadline.getTime()) {
+        parsedNewDeadline = candidate;
+        deadlineDeltaMs = parsedNewDeadline.getTime() - oldDeadline.getTime();
+        deadlineUpdated = true;
+      }
+    }
+
+    const restoredStatus =
+      task.previousStatus && !COMPLETED_TASK_STATUSES.includes(task.previousStatus)
+        ? task.previousStatus
+        : 'pending';
+
+    const trimmedReason = typeof reason === 'string' && reason.trim() ? reason.trim() : null;
+    const pad = (n: number) => String(n).padStart(2, '0');
+    const formatDt = (d: Date) =>
+      `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+
+    if (deadlineUpdated) {
+      task.deadlineHistory = task.deadlineHistory || [];
+      task.deadlineHistory.push({
+        oldDeadline,
+        newDeadline: parsedNewDeadline,
+        changedBy: user._id,
+        changedAt: now,
+        reason: trimmedReason || 'Deadline updated upon resuming from On Hold',
+        type: 'direct_admin'
+      });
+      task.deadline = parsedNewDeadline;
+      if (parsedNewDeadline.getTime() > now.getTime()) {
+        task.dueSoonReminderSent = false;
+        task.dueSoonReminderSentAt = null;
+        task.lastOverdueReminderSentAt = null;
+      }
+    }
+
+    task.status = restoredStatus;
+    task.previousStatus = null;
+    task.pausedAt = null;
+    task.pausedBy = null;
+    task.pauseReason = null;
+    task.mailNotificationsPaused = false;
+
+    const statusLabel = restoredStatus.replace(/_/g, ' ').toUpperCase();
+    const deadlineNote = deadlineUpdated
+      ? ` Deadline updated from ${formatDt(oldDeadline)} to ${formatDt(parsedNewDeadline)}.`
+      : '';
+
+    task.comments = task.comments || [];
+    task.comments.push({
+      sender: user._id,
+      message: `▶️ [Task Resumed] ${user.role === 'super_admin' ? 'Super Admin' : 'Admin'} (${user.name}) resumed this task to ${statusLabel}.${deadlineNote} Automated reminder emails are active again.${trimmedReason ? ` Note: "${trimmedReason}"` : ''}`,
+      channel: 'general',
+      attachments: [],
+      readBy: [user._id],
+      readAt: null,
+      createdAt: now
+    });
+
+    await task.save();
+
+    if (!task.isSubtask && resumeSubtasks) {
+      const heldSubtasks = await Task.find({
+        parentTaskId: task._id,
+        isSubtask: true,
+        status: 'on_hold'
+      });
+      for (const st of heldSubtasks) {
+        const stRestored =
+          st.previousStatus && !COMPLETED_TASK_STATUSES.includes(st.previousStatus)
+            ? st.previousStatus
+            : 'pending';
+        if (deadlineDeltaMs !== 0 && st.deadline) {
+          const stOld = new Date(st.deadline);
+          const shifted = new Date(Math.min(parsedNewDeadline.getTime(), stOld.getTime() + deadlineDeltaMs));
+          if (shifted.getTime() !== stOld.getTime()) {
+            st.deadlineHistory = st.deadlineHistory || [];
+            st.deadlineHistory.push({
+              oldDeadline: stOld,
+              newDeadline: shifted,
+              changedBy: user._id,
+              changedAt: now,
+              reason: trimmedReason || 'Shifted proportionally on parent resume',
+              type: 'direct_admin'
+            });
+            st.deadline = shifted;
+            if (shifted.getTime() > now.getTime()) {
+              st.dueSoonReminderSent = false;
+              st.dueSoonReminderSentAt = null;
+              st.lastOverdueReminderSentAt = null;
+            }
+          }
+        }
+        st.status = stRestored;
+        st.previousStatus = null;
+        st.pausedAt = null;
+        st.pausedBy = null;
+        st.pauseReason = null;
+        st.mailNotificationsPaused = false;
+        await st.save();
+      }
+    }
+
+    for (const recId of collectTaskParticipantIds(task, user._id.toString())) {
+      createNotification(
+        recId,
+        'task_status_changed',
+        'Task Resumed',
+        `Task #${task.taskId || ''} "${task.title}" has been resumed (${statusLabel}) by ${user.name}.${deadlineUpdated ? ` New deadline: ${formatDt(parsedNewDeadline)}.` : ''}`,
+        task._id,
+        user._id
+      );
+    }
+
+    const populated = await populateTaskQuery(Task.findById(task._id))
+      .populate('deadlineHistory.changedBy', 'name role department universityId email')
+      .populate('comments.sender', 'name role department universityId employeeId email');
+    const [assembled] = populated ? await assembleSubtasksForTasks([populated]) : [null];
+
+    return res.status(200).json({
+      success: true,
+      message: 'Task resumed and automated reminder mails restored.',
+      data: { task: assembled }
+    });
+  } catch (error: any) {
+    console.error('Error resuming task:', error);
     return res.status(500).json({ success: false, message: 'Server Error', error: error.message });
   }
 };

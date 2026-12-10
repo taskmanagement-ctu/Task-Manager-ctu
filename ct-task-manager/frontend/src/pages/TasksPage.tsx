@@ -24,11 +24,11 @@ const PRIORITY_FILTER_OPTIONS = [
 const TasksPage: React.FC = () => {
   const { currentUser: user } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  
+
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  
+
   const [pendingReviewsCount, setPendingReviewsCount] = useState<number | null>(null);
 
   // Filters
@@ -52,7 +52,7 @@ const TasksPage: React.FC = () => {
   const [delegatedAdminOnlyFilter, setDelegatedAdminOnlyFilter] = useState<boolean>(
     () => searchParams.get('delegatedAdminOnly') === 'true'
   );
-  
+
   // View & Mobile Filter Controls
   const [forceExpandedAll, setForceExpandedAll] = useState<boolean | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
@@ -78,10 +78,10 @@ const TasksPage: React.FC = () => {
       document.removeEventListener('keydown', handleKeyDown);
     };
   }, [isPriorityMenuOpen]);
-  
+
   // Departments list for school filter
   const [departments, setDepartments] = useState<any[]>([]);
-  
+
   // Available Assignees (for Dept Admin & Super Admin)
   const [availableAssignees, setAvailableAssignees] = useState<any[]>([]);
 
@@ -270,7 +270,7 @@ const TasksPage: React.FC = () => {
       setIsExporting(false);
     }
   };
-  
+
   useEffect(() => {
     const trimmed = search.trim();
     if (!trimmed) {
@@ -339,7 +339,7 @@ const TasksPage: React.FC = () => {
 
   const loadAssignees = async () => {
     if (user?.role === 'staff') return;
-    
+
     try {
       if (user?.role === 'super_admin' || user?.canCreateSuperAdminTasks) {
         const [usersRes, teamRes] = await Promise.all([
@@ -373,7 +373,7 @@ const TasksPage: React.FC = () => {
         ]);
         const myStaffFromAssignments = (res.data?.assignments || []).map((a: any) => a.staffId).filter(Boolean);
         const deptStaff = (deptStaffRes.data?.users || []).filter(Boolean);
-        
+
         const staffMap = new Map();
         [...myStaffFromAssignments, ...deptStaff].forEach((s: any) => {
           const sId = s._id || s.id;
@@ -510,7 +510,7 @@ const TasksPage: React.FC = () => {
 
     // Default sort: Search relevance first (when searching), then Incomplete first, then newest createdAt
     const completedStatuses = ['completed', 'approved'];
-    
+
     filtered.sort((a, b) => {
       if (activeSearchQuery) {
         const rankDiff = getSearchRelevanceRank(a) - getSearchRelevanceRank(b);
@@ -572,7 +572,7 @@ const TasksPage: React.FC = () => {
 
   if (isCreatingTask) {
     return (
-      <CreateTaskView 
+      <CreateTaskView
         onSubmit={handleCreateTaskSubmit}
         onCancel={() => {
           setIsCreatingTask(false);
@@ -589,14 +589,14 @@ const TasksPage: React.FC = () => {
   return (
     <>
       <div className="tasks-page-container" style={{ maxWidth: '1200px' }}>
-        
+
         {/* Desktop Header */}
         <div className="tasks-page-header">
           <div className="tasks-page-title">
             <h1>Task Management</h1>
             <p>Monitor and assign tasks across the university network. Track urgency, manage workloads, and ensure timely completion of critical institutional objectives.</p>
           </div>
-          
+
           <div className="tasks-header-actions" style={{ display: 'flex', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
             <ExportDropdownMenu
               onExport={handleExportTasks}
@@ -616,6 +616,7 @@ const TasksPage: React.FC = () => {
           <button className={`mobile-pill ${statusFilter === 'All' ? 'active' : ''}`} onClick={() => setStatusFilter('All')}>All Tasks</button>
           <button className={`mobile-pill ${statusFilter === 'pending' ? 'active' : ''}`} onClick={() => setStatusFilter('pending')}>Pending Action</button>
           <button className={`mobile-pill ${statusFilter === 'submitted_for_review' ? 'active' : ''}`} onClick={() => setStatusFilter('submitted_for_review')}>In Review</button>
+          <button className={`mobile-pill ${statusFilter === 'on_hold' ? 'active' : ''}`} onClick={() => setStatusFilter('on_hold')}>On Hold</button>
         </div>
 
         {/* Mobile Action Required Section */}
@@ -635,18 +636,18 @@ const TasksPage: React.FC = () => {
           <div className="tasks-search-row">
             <div className="tasks-search-wrapper">
               <Search className="tasks-search-icon" size={18} />
-              <input 
-                type="text" 
-                className="tasks-search-input" 
-                placeholder="Search by title, ID, or content..." 
+              <input
+                type="text"
+                className="tasks-search-input"
+                placeholder="Search by title, ID, or content..."
                 value={search}
                 onChange={(e) => { setSearch(e.target.value); setPage(1); }}
               />
             </div>
 
             {/* Mobile Filter Toggle Button */}
-            <button 
-              type="button" 
+            <button
+              type="button"
               className={`mobile-filter-toggle-btn ${showMobileFilters ? 'active' : ''}`}
               onClick={() => setShowMobileFilters(!showMobileFilters)}
               aria-label="Toggle secondary filters"
@@ -659,20 +660,20 @@ const TasksPage: React.FC = () => {
                 (taskTypeFilter !== 'All' ? 1 : 0) +
                 (teamOnlyFilter ? 1 : 0)
               ) > 0 && (
-                <span className="mobile-filter-badge">
-                  {(priorityFilter !== 'All' ? 1 : 0) + (schoolFilter !== 'All' ? 1 : 0) + (taskTypeFilter !== 'All' ? 1 : 0) + (teamOnlyFilter ? 1 : 0)}
-                </span>
-              )}
+                  <span className="mobile-filter-badge">
+                    {(priorityFilter !== 'All' ? 1 : 0) + (schoolFilter !== 'All' ? 1 : 0) + (taskTypeFilter !== 'All' ? 1 : 0) + (teamOnlyFilter ? 1 : 0)}
+                  </span>
+                )}
             </button>
           </div>
 
           <div className={`tasks-dropdowns-group ${showMobileFilters ? 'mobile-show' : 'mobile-hide'}`}>
             {/* Scope Selector: All Tasks vs My Team Tasks (Super Admin) */}
             {user?.role === 'super_admin' && (
-              <select 
-                className="tasks-filter-select" 
-                value={delegatedAdminOnlyFilter ? 'delegated' : teamOnlyFilter ? 'team' : 'all'} 
-                onChange={e => { 
+              <select
+                className="tasks-filter-select"
+                value={delegatedAdminOnlyFilter ? 'delegated' : teamOnlyFilter ? 'team' : 'all'}
+                onChange={e => {
                   const val = e.target.value;
                   if (val === 'delegated') {
                     setDelegatedAdminOnlyFilter(true);
@@ -687,7 +688,7 @@ const TasksPage: React.FC = () => {
                     setTeamOnlyFilter(false);
                     setSearchParams({});
                   }
-                  setPage(1); 
+                  setPage(1);
                 }}
               >
                 <option value="all">All Tasks</option>
@@ -697,7 +698,7 @@ const TasksPage: React.FC = () => {
                 )}
               </select>
             )}
-            
+
             {/* 1. Color / Priority Filter */}
             {(() => {
               const selectedPriorityOption =
@@ -752,9 +753,9 @@ const TasksPage: React.FC = () => {
 
             {/* 2. School / Department Filter (Only for Super Admin) */}
             {user?.role === 'super_admin' && (
-              <select 
-                className="tasks-filter-select" 
-                value={teamOnlyFilter ? 'All' : schoolFilter} 
+              <select
+                className="tasks-filter-select"
+                value={teamOnlyFilter ? 'All' : schoolFilter}
                 onChange={e => { setSchoolFilter(e.target.value); setPage(1); }}
                 disabled={teamOnlyFilter}
                 style={teamOnlyFilter ? { opacity: 0.55, cursor: 'not-allowed', backgroundColor: '#f1f5f9' } : {}}
@@ -773,6 +774,7 @@ const TasksPage: React.FC = () => {
               <option value="pending">Pending</option>
               <option value="in_progress">In Progress</option>
               <option value="submitted_for_review">In Review</option>
+              <option value="on_hold">On Hold</option>
               <option value="overdue">Overdue</option>
               <option value="completed,approved">Completed &amp; Approved</option>
               <option value="completed">Completed</option>
@@ -802,11 +804,11 @@ const TasksPage: React.FC = () => {
           <>
             {/* Action Required Header for Desktop */}
             {pendingReviewsCount !== null && pendingReviewsCount > 0 && statusFilter === 'All' && (
-               <div style={{ marginBottom: '1rem', color: '#1e40af', fontWeight: 'bold' }}>
-                  {pendingReviewsCount} tasks require your attention.
-               </div>
+              <div style={{ marginBottom: '1rem', color: '#1e40af', fontWeight: 'bold' }}>
+                {pendingReviewsCount} tasks require your attention.
+              </div>
             )}
-            
+
             {/* View Controls Toolbar (Task count & Expand/Collapse All) */}
             <div className="tasks-toolbar">
               <span className="tasks-count-badge">
@@ -837,16 +839,17 @@ const TasksPage: React.FC = () => {
 
             <div className="tasks-grid">
               {displayTasks.map(task => (
-                <TaskCard 
-                  key={task._id} 
-                  task={task} 
+                <TaskCard
+                  key={task._id}
+                  task={task}
                   currentUser={user}
                   forceExpanded={forceExpandedAll}
+                  forceOverdueStyle={statusFilter === 'overdue' || priorityFilter === 'OVERDUE'}
                   availableAssignees={availableAssignees}
                   onSubtaskCreated={loadTasks}
                   onTaskDeleted={loadTasks}
                   onTaskUpdated={loadTasks}
-                  onClick={() => { setOpenEditOnSelect(false); setSelectedTask(task); }} 
+                  onClick={() => { setOpenEditOnSelect(false); setSelectedTask(task); }}
                   onEdit={() => { setOpenEditOnSelect(true); setSelectedTask(task); }}
                   onCreateSubtask={() => handleCreateSubtaskForTask(task._id)}
                   onOpenChat={(t) => setChatTask(t)}
@@ -865,8 +868,8 @@ const TasksPage: React.FC = () => {
       </div>
 
       {selectedTask && (
-        <TaskModal 
-          task={selectedTask} 
+        <TaskModal
+          task={selectedTask}
           currentUser={user}
           availableAssignees={availableAssignees}
           departments={departments}

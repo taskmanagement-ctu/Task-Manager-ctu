@@ -72,7 +72,7 @@ const AdminPage: React.FC = () => {
   const completedTasks = tasks.filter(t => t.status === 'completed' || t.status === 'approved').length;
   const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
   
-  const activeTasks = tasks.filter(t => t.status !== 'completed' && t.status !== 'approved');
+  const activeTasks = tasks.filter(t => t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold');
   const highPriorityTasks = activeTasks.filter(t => calculateUrgency(t) === 'RED' || calculateUrgency(t) === 'OVERDUE');
   const pendingReviewTasks = tasks.filter(t => t.status === 'submitted_for_review' && t.reviewStage === 'department_admin');
   const highPriorityPct = activeTasks.length > 0 ? (highPriorityTasks.length / activeTasks.length) * 100 : 0;

@@ -60,13 +60,13 @@ const StaffPage: React.FC = () => {
   const completedTasks = tasks.filter(t => t.status === 'completed' || t.status === 'approved').length;
   const pendingTasks = tasks.filter(t => t.status === 'pending' || t.status === 'in_progress').length;
   
-  // A task is overdue if deadline < now and not completed
+  // A task is overdue if deadline < now and not completed or on hold
   const now = new Date();
-  const overdueTasks = tasks.filter(t => t.status !== 'completed' && t.status !== 'approved' && t.deadline && new Date(t.deadline) < now);
+  const overdueTasks = tasks.filter(t => t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold' && t.deadline && new Date(t.deadline) < now);
 
 
   const upcomingDeadlines = tasks
-    .filter(t => t.status !== 'completed' && t.status !== 'approved' && t.deadline)
+    .filter(t => t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold' && t.deadline)
     .sort((a, b) => new Date(a.deadline!).getTime() - new Date(b.deadline!).getTime())
     .slice(0, 3);
 
@@ -75,9 +75,12 @@ const StaffPage: React.FC = () => {
     // Ideally we would sort by updatedAt, assuming _id exists we can just take the last 3 for now, or just tasks.slice(0, 3)
     .slice(0, 3)
     .map(t => {
-      const isOverdue = t.deadline && new Date(t.deadline) < now && t.status !== 'completed' && t.status !== 'approved';
+      const isOverdue = t.deadline && new Date(t.deadline) < now && t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold';
       if (t.status === 'completed' || t.status === 'approved') {
         return { type: 'success', title: t.title, text: `Task was completed.`, time: 'Recently' };
+      }
+      if (t.status === 'on_hold') {
+        return { type: 'assigned', title: t.title, text: `Task is currently On Hold.`, time: 'Recently' };
       }
       if (isOverdue) {
         return { type: 'overdue', title: t.title, text: `Task is overdue. Please action.`, time: 'Recently' };
