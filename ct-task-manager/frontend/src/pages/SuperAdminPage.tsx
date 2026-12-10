@@ -27,6 +27,7 @@ interface DashboardMetrics {
   pending: number;
   inProgress: number;
   inReview: number;
+  onHold?: number;
   completed: number;
   rejected: number;
   overdue: number;
@@ -48,6 +49,7 @@ const DEFAULT_METRICS: DashboardMetrics = {
   pending: 0,
   inProgress: 0,
   inReview: 0,
+  onHold: 0,
   completed: 0,
   rejected: 0,
   overdue: 0
@@ -67,6 +69,8 @@ const formatStatusLabel = (status?: string) => {
       return 'Approved';
     case 'rejected':
       return 'Rejected';
+    case 'on_hold':
+      return 'On Hold';
     default:
       return (status || 'Pending').replace(/_/g, ' ');
   }
@@ -105,6 +109,8 @@ const getStatusBadgeClass = (status?: string) => {
       return 'inreview';
     case 'in_progress':
       return 'inprogress';
+    case 'on_hold':
+      return 'onhold';
     default:
       return 'pending';
   }
@@ -287,6 +293,17 @@ const SuperAdminPage: React.FC = () => {
       color: '#10b981',
       route: '/super-admin/tasks?status=completed,approved'
     },
+    ...(metrics.onHold && metrics.onHold > 0
+      ? [
+          {
+            key: 'on_hold',
+            label: 'On Hold',
+            value: metrics.onHold,
+            color: '#14b8a6',
+            route: '/super-admin/tasks?status=on_hold'
+          }
+        ]
+      : []),
     ...(metrics.rejected > 0
       ? [
           {

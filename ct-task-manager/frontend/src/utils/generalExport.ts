@@ -406,7 +406,7 @@ export const exportTasks = async (
     const completedCount = deptTasks.filter((t) => t.status === 'completed' || t.status === 'approved').length;
     const rejectedCount = deptTasks.filter((t) => t.status === 'rejected').length;
     const overdueCount = deptTasks.filter(
-      (t) => t.status !== 'completed' && t.status !== 'approved' && t.deadline && new Date(t.deadline) < now
+      (t) => t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold' && t.deadline && new Date(t.deadline) < now
     ).length;
     const completionPct = deptTasks.length > 0 ? `${Math.round((completedCount / deptTasks.length) * 100)}%` : '0%';
 

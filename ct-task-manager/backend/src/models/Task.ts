@@ -12,7 +12,12 @@ export interface ITask extends Document {
   assignmentMode?: 'individual' | 'shared';
   deadline: Date;
   priority?: 'low' | 'medium' | 'high' | null;
-  status: 'pending' | 'in_progress' | 'completed' | 'submitted_for_review' | 'approved' | 'rejected';
+  status: 'pending' | 'in_progress' | 'completed' | 'submitted_for_review' | 'approved' | 'rejected' | 'on_hold';
+  previousStatus?: 'pending' | 'in_progress' | 'completed' | 'submitted_for_review' | 'approved' | 'rejected' | null;
+  pausedAt?: Date | null;
+  pausedBy?: mongoose.Types.ObjectId | null;
+  pauseReason?: string | null;
+  mailNotificationsPaused?: boolean;
   parentTaskId: mongoose.Types.ObjectId | null;
   isSubtask: boolean;
   workflowType?: 'super_admin_direct' | 'department_admin';
@@ -204,8 +209,33 @@ const taskSchema = new Schema<ITask>(
     },
     status: {
       type: String,
-      enum: ['pending', 'in_progress', 'completed', 'submitted_for_review', 'approved', 'rejected'],
+      enum: ['pending', 'in_progress', 'completed', 'submitted_for_review', 'approved', 'rejected', 'on_hold'],
       default: 'pending',
+      index: true,
+    },
+    previousStatus: {
+      type: String,
+      enum: ['pending', 'in_progress', 'completed', 'submitted_for_review', 'approved', 'rejected', null],
+      default: null,
+    },
+    pausedAt: {
+      type: Date,
+      default: null,
+    },
+    pausedBy: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    pauseReason: {
+      type: String,
+      trim: true,
+      maxlength: 500,
+      default: null,
+    },
+    mailNotificationsPaused: {
+      type: Boolean,
+      default: false,
       index: true,
     },
     parentTaskId: {

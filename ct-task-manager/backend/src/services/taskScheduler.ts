@@ -49,10 +49,11 @@ export const checkAndSendTaskDeadlines = async (): Promise<{
     const todayStr = getISTDateString(now);
     const currentIstHour = getISTHour(now);
 
-    // Fetch tasks that are active (not completed or approved or submitted for review)
+    // Fetch tasks that are active (not completed, approved, submitted for review, or on hold / mail-paused)
     // and have at least one assigned user or co-assignees
     const activeTasks = await Task.find({
       status: { $in: ['pending', 'in_progress', 'rejected'] },
+      mailNotificationsPaused: { $ne: true },
       $or: [
         { assignedTo: { $ne: null } },
         { coAssignees: { $exists: true, $not: { $size: 0 } } },

@@ -24,7 +24,9 @@ import {
   directExtendDeadline,
   triggerDeadlineCheck,
   getDeadlineRequests,
-  getSuperAdminDashboardStats
+  getSuperAdminDashboardStats,
+  holdTask,
+  resumeTask
 } from '../controllers/taskController';
 import { authenticate, authorizeRoles } from '../middleware/auth';
 import { uploadAny } from '../middleware/upload';
@@ -97,6 +99,16 @@ router.patch('/:id/assign', authorizeRoles('super_admin', 'department_admin'), a
 // @desc    Update task status
 // @access  All roles (visibility enforced in controller)
 router.patch('/:id/status', updateTaskStatus);
+
+// @route   PATCH /api/tasks/:id/hold
+// @desc    Place a task On Hold and pause automated reminder mails
+// @access  Super Admin, Creator
+router.patch('/:id/hold', authorizeRoles('super_admin', 'department_admin'), holdTask);
+
+// @route   PATCH /api/tasks/:id/resume
+// @desc    Resume a task from On Hold with optional deadline update and re-enable mails
+// @access  Super Admin, Creator
+router.patch('/:id/resume', authorizeRoles('super_admin', 'department_admin'), resumeTask);
 
 // @route   PATCH /api/tasks/:id/submit-review
 // @desc    Submit a task for review (and upload completion attachments)

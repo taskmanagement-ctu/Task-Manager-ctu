@@ -1,6 +1,6 @@
 import React from 'react';
 
-export type Urgency = 'RED' | 'YELLOW' | 'GREEN' | 'OVERDUE';
+export type Urgency = 'RED' | 'YELLOW' | 'GREEN' | 'OVERDUE' | 'ON_HOLD';
 
 export interface TaskUrgencyInput {
   deadline: string;
@@ -57,6 +57,10 @@ export const calculateUrgency = (
     customPriority = taskOrDeadline.priority;
   } else {
     deadlineString = taskOrDeadline;
+  }
+
+  if (taskStatus === 'on_hold') {
+    return 'ON_HOLD';
   }
 
   if (!deadlineString) {
@@ -118,6 +122,7 @@ export const getUrgencyColor = (urgency: Urgency): string => {
     case 'YELLOW': return '#eab308'; // Tailwind yellow-500
     case 'GREEN': return '#22c55e'; // Tailwind green-500
     case 'OVERDUE': return '#757b81ff';
+    case 'ON_HOLD': return '#14b8a6'; // Lighter Teal
     default: return '#6b7280'; // gray
   }
 };
@@ -128,6 +133,7 @@ export const getUrgencyBadgeClass = (urgency: Urgency): string => {
     case 'YELLOW': return 'badge-warning';
     case 'GREEN': return 'badge-success';
     case 'OVERDUE': return 'badge-dark'; // Assume a dark/strong styling
+    case 'ON_HOLD': return 'badge-teal';
     default: return 'badge-secondary';
   }
 };
@@ -162,6 +168,12 @@ export const getUrgencyCardStyle = (urgency: Urgency): React.CSSProperties => {
         borderColor: '#cbd5e1',
         borderLeft: '4px solid #64748B',
       };
+    case 'ON_HOLD':
+      return {
+        backgroundColor: '#f2fcfb',
+        borderColor: '#99f6e4',
+        borderLeft: '4px solid #2dd4bf',
+      };
     default:
       return {
         backgroundColor: '#f8fafc',
@@ -180,6 +192,7 @@ export const getUrgencyLabel = (urgency: Urgency): string => {
     case 'YELLOW': return 'Medium Priority';
     case 'GREEN': return 'Low Priority';
     case 'OVERDUE': return 'Overdue';
+    case 'ON_HOLD': return 'On Hold';
     default: return '';
   }
 };
