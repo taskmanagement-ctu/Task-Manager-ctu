@@ -1109,6 +1109,12 @@ export const api = {
     });
   },
 
+  deleteTaskCommentAttachment: async (taskId: string, commentId: string, fileId: string): Promise<{ success: boolean; data: TaskComment[]; message: string }> => {
+    return fetchWithAuth(`/api/tasks/${taskId}/comments/${commentId}/attachments/${fileId}`, {
+      method: 'DELETE',
+    });
+  },
+
   // ─── Notifications ──────────────────────────────────────────
 
   getNotifications: async (params?: { page?: number; limit?: number; filter?: string }) => {

@@ -16,6 +16,7 @@ import {
   addTaskComment,
   getTaskComments,
   markCommentsAsRead,
+  deleteTaskCommentAttachment,
   deleteTask,
   uploadTaskAttachments,
   deleteTaskAttachment,
@@ -152,6 +153,11 @@ router.get('/:id/comments', getTaskComments);
 // @desc    Mark comments as read for a task
 // @access  All authenticated users
 router.patch('/:id/comments/read', markCommentsAsRead);
+
+// @route   DELETE /api/tasks/:id/comments/:commentId/attachments/:fileId
+// @desc    Delete an attachment inside a task comment (comment sender or Super Admin)
+// @access  Comment sender or Super Admin
+router.delete('/:id/comments/:commentId/attachments/:fileId', deleteTaskCommentAttachment);
 
 // @route   DELETE /api/tasks/:id
 // @desc    Delete a task (Creator or Super Admin only)

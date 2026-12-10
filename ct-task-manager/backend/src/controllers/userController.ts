@@ -722,7 +722,8 @@ export const getUserProfile = async (req: Request, res: Response) => {
       $or: [
         { ratedUser: user._id },
         { assignedTo: user._id, status: 'approved' },
-        { delegatedTo: user._id, status: 'approved' }
+        { delegatedTo: user._id, status: 'approved' },
+        { coAssignees: user._id, status: 'approved' }
       ]
     })
     .populate('ratedBy', 'name role universityId')

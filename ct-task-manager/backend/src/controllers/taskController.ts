@@ -365,6 +365,7 @@ const populateTaskQuery = (taskQuery: any) =>
     .populate('assignedTo', 'name role department universityId email')
     .populate('delegatedTo', 'name role department universityId email')
     .populate('coAssignees', 'name role department universityId email')
+    .populate('reviewRequestedBy', 'name role department universityId email')
     .populate('ratedBy', 'name role universityId')
     .populate('ratedUser', 'name role department universityId')
     .populate('parentTaskId', 'taskId title')
@@ -703,7 +704,7 @@ export const getTasks = async (req: Request, res: Response) => {
         query.assignedTo = null;
         query.delegatedTo = null;
       } else if (assignee !== 'All') {
-        const assigneeCond = { $or: [{ assignedTo: assignee }, { delegatedTo: assignee }] };
+        const assigneeCond = { $or: [{ assignedTo: assignee }, { delegatedTo: assignee }, { coAssignees: assignee }] };
         appendAndCondition(query, assigneeCond);
       }
     }
@@ -714,7 +715,8 @@ export const getTasks = async (req: Request, res: Response) => {
       const deptCond = {
         $or: [
           { assignedTo: { $in: deptUserIds } },
-          { delegatedTo: { $in: deptUserIds } }
+          { delegatedTo: { $in: deptUserIds } },
+          { coAssignees: { $in: deptUserIds } }
         ]
       };
       appendAndCondition(query, deptCond);
@@ -743,6 +745,7 @@ export const getTasks = async (req: Request, res: Response) => {
       if (matchingUserIds.length > 0) {
         searchCond.$or.push({ assignedTo: { $in: matchingUserIds } });
         searchCond.$or.push({ delegatedTo: { $in: matchingUserIds } });
+        searchCond.$or.push({ coAssignees: { $in: matchingUserIds } });
       }
       
       appendAndCondition(query, searchCond);
@@ -881,6 +884,7 @@ export const getTaskById = async (req: Request, res: Response) => {
       .populate('assignedTo', 'name role department universityId email')
       .populate('delegatedTo', 'name role department universityId email')
       .populate('coAssignees', 'name role department universityId email')
+      .populate('reviewRequestedBy', 'name role department universityId email')
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
       .populate('parentTaskId', 'taskId title')
@@ -1199,6 +1203,7 @@ export const assignTask = async (req: Request, res: Response) => {
       .populate('assignedTo', 'name role department universityId email')
       .populate('delegatedTo', 'name role department universityId email')
       .populate('coAssignees', 'name role department universityId email')
+      .populate('reviewRequestedBy', 'name role department universityId email')
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
       .populate('parentTaskId', 'taskId title');
@@ -1466,6 +1471,24 @@ export const submitReview = async (req: Request, res: Response) => {
       );
     }
 
+    // Also notify other team co-assignees (for shared tasks)
+    const reviewerIdStr = task.currentReviewer ? task.currentReviewer.toString() : '';
+    if (Array.isArray(task.coAssignees) && task.coAssignees.length > 1) {
+      for (const ca of task.coAssignees) {
+        const caId = (ca?._id || ca)?.toString();
+        if (caId && caId !== user._id.toString() && caId !== reviewerIdStr) {
+          createNotification(
+            caId,
+            'task_status_changed',
+            'Team Task Submitted for Review',
+            `Task #${task.taskId || ''} "${task.title}" was submitted for review by ${user.name || 'a team member'}.`,
+            task._id,
+            user._id
+          );
+        }
+      }
+    }
+
     return res.status(200).json({ success: true, data: { task } });
   } catch (error) {
     console.error('Error submitting review:', error);
@@ -1524,6 +1547,24 @@ export const withdrawReview = async (req: Request, res: Response) => {
         task._id,
         user._id
       );
+    }
+
+    // Notify other team co-assignees about withdrawal
+    const prevRevStr = previousReviewer ? previousReviewer.toString() : '';
+    if (Array.isArray(task.coAssignees) && task.coAssignees.length > 1) {
+      for (const ca of task.coAssignees) {
+        const caId = (ca?._id || ca)?.toString();
+        if (caId && caId !== user._id.toString() && caId !== prevRevStr) {
+          createNotification(
+            caId,
+            'task_status_changed',
+            'Team Submission Withdrawn',
+            `Task #${task.taskId || ''} "${task.title}" submission was withdrawn by ${user.name || 'a team member'} to edit documents.`,
+            task._id,
+            user._id
+          );
+        }
+      }
     }
 
     return res.status(200).json({
@@ -1655,13 +1696,23 @@ export const reviewTask = async (req: Request, res: Response) => {
 
     await task.save();
 
-    // Notify relevant users about review decision
-    const performer = task.delegatedTo || task.assignedTo;
+    // Notify relevant users about review decision (including all co-assignees on shared tasks)
+    const performerTargets = new Set<string>();
+    if (task.delegatedTo) performerTargets.add(task.delegatedTo.toString());
+    if (task.assignedTo) performerTargets.add(task.assignedTo.toString());
+    if (Array.isArray(task.coAssignees)) {
+      task.coAssignees.forEach((ca: any) => {
+        const caId = (ca?._id || ca)?.toString();
+        if (caId) performerTargets.add(caId);
+      });
+    }
+    performerTargets.delete(user._id.toString());
+
     if (decision === 'approved') {
-      // Notify performer
-      if (performer && performer.toString() !== user._id.toString()) {
+      // Notify all performers
+      for (const targetId of performerTargets) {
         createNotification(
-          performer,
+          targetId,
           'task_approved',
           'Task Approved',
           `Task #${task.taskId || ''} "${task.title}" has been approved${rating ? ` with a ${rating}-star rating` : ''}.`,
@@ -1692,9 +1743,9 @@ export const reviewTask = async (req: Request, res: Response) => {
         );
       }
     } else if (decision === 'rejected') {
-      if (performer && performer.toString() !== user._id.toString()) {
+      for (const targetId of performerTargets) {
         createNotification(
-          performer,
+          targetId,
           'task_rejected',
           'Task Needs Revision',
           `Task #${task.taskId || ''} "${task.title}" was returned for revision: ${reason || 'See task details'}.`,
@@ -2585,6 +2636,117 @@ export const markCommentsAsRead = async (req: Request, res: Response) => {
   }
 };
 
+// DELETE /api/tasks/:id/comments/:commentId/attachments/:fileId
+// Allows comment sender or super_admin to delete an attachment inside a comment (until approved/completed)
+export const deleteTaskCommentAttachment = async (req: Request, res: Response) => {
+  try {
+    const { id, commentId, fileId } = req.params;
+    const user = req.user;
+
+    if (!user) {
+      return res.status(401).json({ success: false, message: 'Authentication required' });
+    }
+
+    if (
+      !mongoose.Types.ObjectId.isValid(id) ||
+      !mongoose.Types.ObjectId.isValid(commentId) ||
+      !mongoose.Types.ObjectId.isValid(fileId)
+    ) {
+      return res.status(400).json({ success: false, message: 'Invalid task, comment, or file ID format.' });
+    }
+
+    const task = await Task.findById(id);
+    if (!task) {
+      return res.status(404).json({ success: false, message: 'Task not found.' });
+    }
+
+    if (task.status === 'approved' || task.status === 'completed') {
+      return res.status(400).json({
+        success: false,
+        message: 'Comment attachments cannot be deleted once the task is completed or approved.'
+      });
+    }
+
+    const commentsList = task.comments || [];
+    const commentIndex = commentsList.findIndex(
+      (c: any) => c._id && c._id.toString() === commentId
+    );
+    if (commentIndex === -1) {
+      return res.status(404).json({ success: false, message: 'Comment not found.' });
+    }
+
+    const targetComment: any = commentsList[commentIndex];
+    const senderIdStr = targetComment.sender ? (targetComment.sender._id || targetComment.sender).toString() : '';
+    const isSender = senderIdStr === user._id.toString();
+    const isSuperAdmin = user.role === 'super_admin';
+
+    if (!isSender && !isSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: 'Only the sender of this comment or a Super Admin can delete its attachment.'
+      });
+    }
+
+    const fileIdStr = fileId.toString();
+    const hasFile = (targetComment.attachments || []).some((att: any) => att.toString() === fileIdStr);
+    if (!hasFile) {
+      return res.status(404).json({ success: false, message: 'Attachment not found in this comment.' });
+    }
+
+    const db = mongoose.connection.db;
+    if (db) {
+      try {
+        const bucket = new mongoose.mongo.GridFSBucket(db, {
+          bucketName: 'attachments'
+        });
+        await bucket.delete(new mongoose.Types.ObjectId(fileId));
+      } catch (gridFsErr: any) {
+        console.warn('GridFS delete warning for comment attachment:', gridFsErr.message);
+      }
+    }
+
+    targetComment.attachments = (targetComment.attachments || []).filter(
+      (att: any) => att.toString() !== fileIdStr
+    );
+
+    if ((!targetComment.message || !String(targetComment.message).trim()) && targetComment.attachments.length === 0) {
+      commentsList.splice(commentIndex, 1);
+      task.comments = commentsList;
+    }
+
+    await task.save();
+
+    const updatedTask = await Task.findById(id)
+      .populate('comments.sender', 'name role department universityId employeeId email');
+
+    const isThreeTier = Boolean(
+      task.delegatedTo &&
+      task.assignedTo &&
+      task.delegatedTo.toString() !== task.assignedTo.toString()
+    );
+
+    let visibleComments = updatedTask?.comments || [];
+    if (isThreeTier) {
+      if (user.role === 'super_admin') {
+        visibleComments = visibleComments.filter((c: any) => c.channel !== 'staff');
+      } else if (user.role === 'staff') {
+        visibleComments = visibleComments.filter((c: any) => c.channel !== 'super_admin');
+      }
+    }
+
+    const enrichedComments = await enrichCommentsWithAttachments(visibleComments);
+
+    return res.status(200).json({
+      success: true,
+      message: 'Comment attachment deleted successfully.',
+      data: enrichedComments
+    });
+  } catch (error: any) {
+    console.error('Error deleting comment attachment:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Server error.' });
+  }
+};
+
 // DELETE /api/tasks/:id
 // Task creator or any Super Admin (Primary 10001 or Delegated 24051) can delete
 export const deleteTask = async (req: Request, res: Response) => {
@@ -2673,7 +2835,7 @@ export const uploadTaskAttachments = async (req: Request, res: Response) => {
     const isAssigned = task.assignedTo && task.assignedTo.toString() === userIdStr;
     const isDelegated = task.delegatedTo && task.delegatedTo.toString() === userIdStr;
     const isCoAssignee = Array.isArray(task.coAssignees) && task.coAssignees.some((ca: any) => (ca._id?.toString() || ca.toString()) === userIdStr);
-    const isPerformer = Boolean(isDelegated || (!task.delegatedTo && isAssigned) || isCoAssignee);
+    const isPerformer = Boolean(isDelegated || isAssigned || isCoAssignee);
 
     if (!isPerformer && !isSuperAdmin && !isDeptAdmin) {
       return res.status(403).json({
@@ -2729,6 +2891,8 @@ export const uploadTaskAttachments = async (req: Request, res: Response) => {
       .populate('createdBy', 'name email role universityId department')
       .populate('assignedTo', 'name email role universityId department')
       .populate('delegatedTo', 'name email role universityId department')
+      .populate('coAssignees', 'name email role universityId department')
+      .populate('reviewRequestedBy', 'name email role universityId department')
       .populate('comments.sender', 'name role department universityId employeeId email');
 
     return res.status(200).json({
@@ -2781,7 +2945,8 @@ export const deleteTaskAttachment = async (req: Request, res: Response) => {
     const isDeptAdmin = user.role === 'department_admin';
     const isAssigned = task.assignedTo && task.assignedTo.toString() === userIdStr;
     const isDelegated = task.delegatedTo && task.delegatedTo.toString() === userIdStr;
-    const isPerformer = Boolean(isDelegated || (!task.delegatedTo && isAssigned));
+    const isCoAssignee = Array.isArray(task.coAssignees) && task.coAssignees.some((ca: any) => (ca._id?.toString() || ca.toString()) === userIdStr);
+    const isPerformer = Boolean(isDelegated || isAssigned || isCoAssignee);
 
     if (!isPerformer && !isSuperAdmin && !isDeptAdmin) {
       return res.status(403).json({
@@ -2823,6 +2988,8 @@ export const deleteTaskAttachment = async (req: Request, res: Response) => {
       .populate('createdBy', 'name email role universityId department')
       .populate('assignedTo', 'name email role universityId department')
       .populate('delegatedTo', 'name email role universityId department')
+      .populate('coAssignees', 'name email role universityId department')
+      .populate('reviewRequestedBy', 'name email role universityId department')
       .populate('comments.sender', 'name role department universityId employeeId email');
 
     return res.status(200).json({

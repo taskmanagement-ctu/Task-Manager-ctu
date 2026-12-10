@@ -469,7 +469,8 @@ const TasksPage: React.FC = () => {
     if (schoolFilter !== 'All') {
       filtered = filtered.filter(t => {
         const dept = t.assignedTo?.department || t.delegatedTo?.department;
-        return dept === schoolFilter;
+        const inCoAssigneesDept = Array.isArray(t.coAssignees) && t.coAssignees.some((ca: any) => ca?.department === schoolFilter);
+        return dept === schoolFilter || inCoAssigneesDept;
       });
     }
 

@@ -724,7 +724,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
                               </span>
                             </div>
                             <div className="tc-subtask-item-meta">
-                              {st.coAssignees && st.coAssignees.length > 0 ? (
+                              {(st.assignmentMode === 'shared' || (st.coAssignees && st.coAssignees.length > 1)) ? (
                                 <span className="tc-subtask-item-assignee" title={`Team: ${st.coAssignees.map((ca: any) => ca.name || ca.universityId).join(', ')}`} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem' }}>
                                   <Users size={11} /> Team ({st.coAssignees.length})
                                 </span>

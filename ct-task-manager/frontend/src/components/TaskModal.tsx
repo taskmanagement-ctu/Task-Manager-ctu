@@ -431,6 +431,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const [newCommentText, setNewCommentText] = useState('');
   const [isPostingComment, setIsPostingComment] = useState(false);
   const [commentError, setCommentError] = useState('');
+  const [deletingCommentFileId, setDeletingCommentFileId] = useState<string | null>(null);
 
   const fetchComments = async (taskIdToFetch?: string) => {
     const tId = taskIdToFetch || task?._id;
@@ -442,6 +443,28 @@ const TaskModal: React.FC<TaskModalProps> = ({
       }
     } catch (err) {
       console.error('Failed to load comments in TaskModal:', err);
+    }
+  };
+
+  const handleDeleteCommentAttachment = async (commentId: string, fileId: string) => {
+    if (!commentId || !fileId) return;
+    if (!window.confirm('Are you sure you want to delete this comment attachment?')) {
+      return;
+    }
+    setCommentError('');
+    setDeletingCommentFileId(fileId);
+    try {
+      const res = await api.deleteTaskCommentAttachment(task._id, commentId, fileId);
+      if (res.success && Array.isArray(res.data)) {
+        setTaskComments(res.data);
+        refreshTaskData();
+      } else {
+        setCommentError(res.message || 'Failed to delete comment attachment.');
+      }
+    } catch (err: any) {
+      setCommentError(err.message || 'Failed to delete comment attachment.');
+    } finally {
+      setDeletingCommentFileId(null);
     }
   };
 
@@ -923,9 +946,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
       const res = await api.getTaskById(task._id);
       if (res.success) {
         setTask(res.data.task);
-        if (res.data.task.comments) {
-          setTaskComments(res.data.task.comments);
-        }
+        fetchComments(task._id);
       }
     } catch (err) {
       console.error("Failed to refresh task data:", err);
@@ -1066,22 +1087,19 @@ const TaskModal: React.FC<TaskModalProps> = ({
     }
   };
 
-  const currentUserId = currentUser.id || currentUser._id;
+  const currentUserId = (currentUser.id || currentUser._id)?.toString();
   const isCoAssignee = Boolean(
-    task.coAssignees && task.coAssignees.some((ca: any) => (ca?._id || ca?.id || ca) === currentUserId)
+    task.coAssignees && task.coAssignees.some((ca: any) => (ca?._id || ca?.id || ca)?.toString() === currentUserId)
   );
-  const isAssignedStaff = currentUser.role === 'staff' && Boolean(
-    (task.assignedTo && (task.assignedTo._id === currentUserId || task.assignedTo.id === currentUserId || task.assignedTo === currentUserId)) ||
-    (task.delegatedTo && (task.delegatedTo._id === currentUserId || task.delegatedTo.id === currentUserId || task.delegatedTo === currentUserId)) ||
-    isCoAssignee
+  const isAssignedToMe = Boolean(
+    task.assignedTo && ((task.assignedTo._id || task.assignedTo.id || task.assignedTo)?.toString() === currentUserId)
   );
-  const isPerformerAdmin = currentUser.role === 'department_admin' && !task.delegatedTo && Boolean(
-    (task.assignedTo && (task.assignedTo._id === currentUserId || task.assignedTo.id === currentUserId || task.assignedTo === currentUserId)) ||
-    isCoAssignee
+  const isDelegatedToMe = Boolean(
+    task.delegatedTo && ((task.delegatedTo._id || task.delegatedTo.id || task.delegatedTo)?.toString() === currentUserId)
   );
-  const isPerformerSuperAdmin = currentUser.role === 'super_admin' && !task.delegatedTo && Boolean(
-    task.assignedTo && (task.assignedTo._id === currentUserId || task.assignedTo.id === currentUserId || task.assignedTo === currentUserId)
-  );
+  const isAssignedStaff = currentUser.role === 'staff' && (isAssignedToMe || isDelegatedToMe || isCoAssignee);
+  const isPerformerAdmin = currentUser.role === 'department_admin' && (isAssignedToMe || isDelegatedToMe || isCoAssignee);
+  const isPerformerSuperAdmin = currentUser.role === 'super_admin' && (isAssignedToMe || isDelegatedToMe || isCoAssignee);
   const canPerformStaffActions = isAssignedStaff || isPerformerAdmin || isPerformerSuperAdmin;
 
   const isCreator = Boolean(
@@ -1800,21 +1818,29 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     <div className="tm-sub-val">{formatDateTimeDDMMYYYY(task.createdAt)}</div>
                   </div>
 
-                  {task.assignmentMode === 'shared' || (task.coAssignees && task.coAssignees.length > 0) ? (
-                    <div>
-                      <div className="tm-sub-label">Assigned Team (Shared Task)</div>
-                      <div className="tm-sub-val" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.2rem' }}>
-                        {task.coAssignees && task.coAssignees.length > 0 ? (
-                          task.coAssignees.map((ca: any) => (
-                            <span key={ca._id || ca.id || ca} style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', padding: '0.15rem 0.45rem', borderRadius: '4px', fontSize: '0.78rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
-                              <Users size={12} /> {formatName(ca)}
-                            </span>
-                          ))
-                        ) : (
-                          formatName(task.assignedTo)
-                        )}
+                  {task.assignmentMode === 'shared' || (task.coAssignees && task.coAssignees.length > 1) ? (
+                    <>
+                      <div>
+                        <div className="tm-sub-label">Assigned Team (Shared Task)</div>
+                        <div className="tm-sub-val" style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginTop: '0.2rem' }}>
+                          {task.coAssignees && task.coAssignees.length > 0 ? (
+                            task.coAssignees.map((ca: any) => (
+                              <span key={ca._id || ca.id || ca} style={{ background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', padding: '0.15rem 0.45rem', borderRadius: '4px', fontSize: '0.78rem', fontWeight: 600, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' }}>
+                                <Users size={12} /> {formatName(ca)}
+                              </span>
+                            ))
+                          ) : (
+                            formatName(task.assignedTo)
+                          )}
+                        </div>
                       </div>
-                    </div>
+                      {task.delegatedTo && (
+                        <div>
+                          <div className="tm-sub-label">Delegated Staff</div>
+                          <div className="tm-sub-val">{formatName(task.delegatedTo)}</div>
+                        </div>
+                      )}
+                    </>
                   ) : currentUser.role === 'super_admin' ? (
                     <div>
                       <div className="tm-sub-label">Assigned To</div>
@@ -2073,7 +2099,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
               )}
 
               {/* Review Grace Period Banner (Assignee Edit Window) */}
-              {task.status === 'submitted_for_review' && canPerformStaffActions && (
+              {task.status === 'submitted_for_review' && canPerformStaffActions && !canReview && (
                 <div className={`tm-review-grace-banner ${isWithinGracePeriod ? 'active' : 'expired'}`}>
                   <div className="tm-review-grace-info">
                     <Clock size={16} className="tm-review-grace-icon" />
@@ -2131,7 +2157,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   <div className="tm-comments-list">
                     {taskComments.slice(-3).map((cmt: any, idx: number) => {
                       const senderObj = cmt.sender || {};
-                      const isMe = (senderObj._id || senderObj.id) === currentUserId;
+                      const senderIdStr = (senderObj._id || senderObj.id || senderObj)?.toString();
+                      const isMe = senderIdStr === currentUserId;
+                      const canDeleteCmtAtt = Boolean(cmt._id) && (isMe || isSuperAdmin) && task.status !== 'approved' && task.status !== 'completed';
                       const senderName = isMe ? 'You' : (resolveUserName(senderObj) || senderObj.name || 'Assignee');
                       const roleLabel = senderObj.role === 'super_admin' ? 'Super Admin' : senderObj.role === 'department_admin' ? 'Admin' : senderObj.role === 'staff' ? 'Staff' : '';
                       
@@ -2146,19 +2174,32 @@ const TaskModal: React.FC<TaskModalProps> = ({
                           {cmt.attachmentsData && cmt.attachmentsData.length > 0 && (
                             <div className="tm-comment-att-list">
                               {cmt.attachmentsData.map((att: any, aIdx: number) => (
-                                <a
-                                  key={att._id || aIdx}
-                                  href={`/api/files/${att._id}`}
-                                  download={att.filename}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="tm-comment-att-chip"
-                                  title={`Download ${att.filename} (${formatBytes(att.length)})`}
-                                >
-                                  <Paperclip size={11} />
-                                  <span className="tm-comment-att-name">{att.filename}</span>
-                                  <span className="tm-comment-att-size">({formatBytes(att.length)})</span>
-                                </a>
+                                <div key={att._id || aIdx} className="tm-comment-att-chip-wrap">
+                                  <a
+                                    href={`/api/files/${att._id}`}
+                                    download={att.filename}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="tm-comment-att-chip"
+                                    title={`Download ${att.filename} (${formatBytes(att.length)})`}
+                                  >
+                                    <Paperclip size={11} />
+                                    <span className="tm-comment-att-name">{att.filename}</span>
+                                    <span className="tm-comment-att-size">({formatBytes(att.length)})</span>
+                                  </a>
+                                  {canDeleteCmtAtt && att._id && (
+                                    <button
+                                      type="button"
+                                      className="tm-comment-att-del-btn"
+                                      onClick={() => handleDeleteCommentAttachment(cmt._id, att._id)}
+                                      disabled={deletingCommentFileId === att._id}
+                                      title={`Delete ${att.filename}`}
+                                      aria-label={`Delete ${att.filename}`}
+                                    >
+                                      {deletingCommentFileId === att._id ? <Loader2 size={10} className="tm-spin" /> : <Trash2 size={10} />}
+                                    </button>
+                                  )}
+                                </div>
                               ))}
                             </div>
                           )}
@@ -2575,7 +2616,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                           )}
 
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.82rem', color: '#475569', flexWrap: 'wrap', gap: '0.5rem', borderTop: '1px solid #f1f5f9', paddingTop: '0.5rem', marginTop: '0.25rem' }}>
-                            {st.coAssignees && st.coAssignees.length > 0 ? (
+                            {(st.assignmentMode === 'shared' || (st.coAssignees && st.coAssignees.length > 1)) ? (
                               <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }}>
                                 <Users size={12} /> <strong>Team:</strong> {st.coAssignees.map((ca: any) => ca.name || ca.universityId || 'Staff').join(', ')}
                               </span>

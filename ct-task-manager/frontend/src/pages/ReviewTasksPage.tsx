@@ -18,7 +18,8 @@ import {
   FolderUp,
   File as FileIcon,
   Loader2,
-  X
+  X,
+  Users
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -551,7 +552,10 @@ const ReviewTasksPage: React.FC = () => {
           </div>
         ) : (
           tasks.map((task) => {
-            const assignee = task.delegatedTo || task.assignedTo;
+            const isSharedTask = task.assignmentMode === 'shared' || (Array.isArray(task.coAssignees) && task.coAssignees.length > 1);
+            const assignee = isSharedTask
+              ? (task.reviewRequestedBy || task.delegatedTo || task.assignedTo)
+              : (task.delegatedTo || task.assignedTo);
             const urgency = calculateUrgency(task);
             const cardStyle = getUrgencyCardStyle(urgency);
             const urgencyColor = getUrgencyColor(urgency);
@@ -659,16 +663,26 @@ const ReviewTasksPage: React.FC = () => {
                 {/* Assignee & Creator Info Grid */}
                 <div className="rt-card-people-grid">
                   <div className="rt-person-col">
-                    <span className="rt-col-label">SUBMITTED BY (ASSIGNEE)</span>
+                    <span className="rt-col-label">
+                      {isSharedTask ? 'SUBMITTED BY (SHARED TEAM)' : 'SUBMITTED BY (ASSIGNEE)'}
+                    </span>
                     <div className="rt-person-card">
                       <div className="rt-avatar-circle">
                         {assignee?.name ? assignee.name.charAt(0).toUpperCase() : 'U'}
                       </div>
                       <div className="rt-person-details">
-                        <span className="rt-person-name">{assignee?.name || 'Unassigned'}</span>
+                        <span className="rt-person-name">
+                          {assignee?.name || 'Unassigned'}
+                          {isSharedTask && (
+                            <span style={{ marginLeft: '0.45rem', fontSize: '0.7rem', fontWeight: 700, background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', padding: '0.1rem 0.4rem', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', verticalAlign: 'middle' }}>
+                              <Users size={10} /> Team ({task.coAssignees?.length || 2})
+                            </span>
+                          )}
+                        </span>
                         <span className="rt-person-sub">
                           {assignee?.universityId ? `ID: ${assignee.universityId}` : ''}
                           {assignee?.department ? ` • ${assignee.department}` : ''}
+                          {isSharedTask && task.coAssignees?.length > 1 ? ` • Team: ${task.coAssignees.map((c: any) => c.name?.split(' ')[0] || c.universityId).join(', ')}` : ''}
                         </span>
                       </div>
                     </div>

@@ -20,7 +20,8 @@ import {
   Image as ImageIcon,
   ZoomIn,
   Zap,
-  Loader2
+  Loader2,
+  Trash2
 } from 'lucide-react';
 import { api, Task, TaskComment, User } from '../services/api';
 import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
@@ -94,6 +95,7 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
   const [isCompressing, setIsCompressing] = useState(false);
   const [compressStatus, setCompressStatus] = useState('');
   const [lightboxImage, setLightboxImage] = useState<{ url: string; title: string } | null>(null);
+  const [deletingAttId, setDeletingAttId] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -136,6 +138,28 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
       }
       return prev.filter((_, i) => i !== index);
     });
+  };
+
+  const handleDeleteChatAttachment = async (commentId: string, fileId: string) => {
+    if (!task?._id || !commentId || !fileId) return;
+    if (!window.confirm('Are you sure you want to delete this attachment from the chat?')) {
+      return;
+    }
+    try {
+      setDeletingAttId(fileId);
+      setError(null);
+      const res = await api.deleteTaskCommentAttachment(task._id, commentId, fileId);
+      if (res.success) {
+        setComments(res.data || []);
+        if (onMessageSent) onMessageSent();
+      } else {
+        setError(res.message || 'Failed to delete attachment.');
+      }
+    } catch (err: any) {
+      setError(err?.message || 'Failed to delete attachment.');
+    } finally {
+      setDeletingAttId(null);
+    }
   };
 
   // Fetch comments
@@ -616,6 +640,8 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
                   })
                 );
 
+                const canDeleteMsgAtt = Boolean(msg._id) && (isMe || currentUser?.role === 'super_admin') && task?.status !== 'approved' && task?.status !== 'completed';
+
                 // Check if date separator is needed
                 const showDate = index === 0 || formatDateLabel(displayedComments[index - 1].createdAt) !== formatDateLabel(msg.createdAt);
 
@@ -658,6 +684,21 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
                                 if (isImg) {
                                   return (
                                     <div key={att._id || attIdx} className="chat-img-att-item">
+                                      {canDeleteMsgAtt && att._id && (
+                                        <button
+                                          type="button"
+                                          className="chat-att-del-btn img-overlay"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleDeleteChatAttachment(msg._id!, att._id);
+                                          }}
+                                          disabled={deletingAttId === att._id}
+                                          title={`Delete ${att.filename}`}
+                                          aria-label={`Delete ${att.filename}`}
+                                        >
+                                          {deletingAttId === att._id ? <Loader2 size={12} className="spinning" /> : <Trash2 size={12} />}
+                                        </button>
+                                      )}
                                       <img 
                                         src={fileUrl} 
                                         alt={att.filename} 
@@ -676,26 +717,39 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
 
                                 const cat = getAttachmentCategory(att.filename);
                                 return (
-                                  <a 
-                                    key={att._id || attIdx} 
-                                    href={fileUrl} 
-                                    download={att.filename}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="chat-file-att-card"
-                                    title={`Download ${att.filename}`}
-                                  >
-                                    <div className="chat-file-att-icon" style={{ background: cat.bg, color: cat.color }}>
-                                      {renderFileTypeIcon(cat.type, cat.color)}
-                                    </div>
-                                    <div className="chat-file-att-info">
-                                      <span className="chat-file-att-name">{att.filename}</span>
-                                      <span className="chat-file-att-size">{formatBytes(att.length)}</span>
-                                    </div>
-                                    <div className="chat-file-att-dl">
-                                      <Download size={13} />
-                                    </div>
-                                  </a>
+                                  <div key={att._id || attIdx} className="chat-file-att-row">
+                                    <a 
+                                      href={fileUrl} 
+                                      download={att.filename}
+                                      target="_blank"
+                                      rel="noopener noreferrer"
+                                      className="chat-file-att-card"
+                                      title={`Download ${att.filename}`}
+                                    >
+                                      <div className="chat-file-att-icon" style={{ background: cat.bg, color: cat.color }}>
+                                        {renderFileTypeIcon(cat.type, cat.color)}
+                                      </div>
+                                      <div className="chat-file-att-info">
+                                        <span className="chat-file-att-name">{att.filename}</span>
+                                        <span className="chat-file-att-size">{formatBytes(att.length)}</span>
+                                      </div>
+                                      <div className="chat-file-att-dl">
+                                        <Download size={13} />
+                                      </div>
+                                    </a>
+                                    {canDeleteMsgAtt && att._id && (
+                                      <button
+                                        type="button"
+                                        className="chat-att-del-btn"
+                                        onClick={() => handleDeleteChatAttachment(msg._id!, att._id)}
+                                        disabled={deletingAttId === att._id}
+                                        title={`Delete ${att.filename}`}
+                                        aria-label={`Delete ${att.filename}`}
+                                      >
+                                        {deletingAttId === att._id ? <Loader2 size={12} className="spinning" /> : <Trash2 size={12} />}
+                                      </button>
+                                    )}
+                                  </div>
                                 );
                               })}
                             </div>
