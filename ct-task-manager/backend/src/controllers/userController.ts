@@ -25,6 +25,7 @@ import {
   sendCrossDeptTaskPermissionGrantedEmail,
   sendCrossDeptTaskPermissionRevokedEmail,
 } from '../services/emailService';
+import { encryptCredential, decryptCredential } from '../utils/credentialVault';
 
 // GET /api/users
 export const getUsers = async (req: Request, res: Response) => {
@@ -1603,12 +1604,14 @@ export const createExecutiveAdmin = async (req: Request, res: Response) => {
 
     const saltRounds = 10;
     const passwordHash = await bcrypt.hash(password, saltRounds);
+    const encryptedPassword = encryptCredential(password);
 
     const newUser = new User({
       universityId,
       name: 'Pending Setup',
       phone: '',
       passwordHash,
+      encryptedPassword,
       role: 'super_admin',
       isExecutiveAdmin: true,
       isProfileComplete: false,
@@ -1699,6 +1702,7 @@ export const completeProfile = async (req: Request, res: Response) => {
       }
       const saltRounds = 10;
       dbUser.passwordHash = await bcrypt.hash(newPassword.trim(), saltRounds);
+      dbUser.encryptedPassword = encryptCredential(newPassword.trim());
     }
 
     await dbUser.save();
@@ -1738,6 +1742,162 @@ export const completeProfile = async (req: Request, res: Response) => {
     });
   } catch (error: any) {
     console.error('Error completing profile:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Server Error' });
+  }
+};
+
+// GET /api/users/:id/privacy
+// Restricted EXCLUSIVELY to Primary Super Admin (10001) — no other Super Admin allowed
+export const getUserPrivacyDetails = async (req: Request, res: Response) => {
+  try {
+    const operator = (req as any).user;
+    if (!operator || operator.universityId !== PRIMARY_SUPER_ADMIN_ID) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden. User privacy records are strictly restricted to the Primary Super Admin (10001).',
+      });
+    }
+
+    const user = await User.findById(req.params.id).select('+encryptedPassword');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const [
+      allDepartments,
+      verifiedRecord,
+      staffAssignment,
+      managedStaffCount,
+      assignedTasksCount,
+      completedTasksCount,
+      inReviewTasksCount,
+    ] = await Promise.all([
+      Department.find({}).lean(),
+      VerifiedUser.findOne({ universityId: user.universityId }).lean(),
+      StaffAssignment.findOne({ staffId: user._id, isActive: true })
+        .populate('adminId', 'name universityId email department')
+        .lean(),
+      user.role === 'department_admin'
+        ? StaffAssignment.countDocuments({ adminId: user._id, isActive: true })
+        : Promise.resolve(0),
+      Task.countDocuments({
+        $or: [{ assignedTo: user._id }, { delegatedTo: user._id }, { coAssignees: user._id }],
+      }),
+      Task.countDocuments({
+        $or: [{ assignedTo: user._id }, { delegatedTo: user._id }, { coAssignees: user._id }],
+        status: { $in: ['completed', 'approved'] },
+      }),
+      Task.countDocuments({
+        $or: [{ assignedTo: user._id }, { delegatedTo: user._id }, { coAssignees: user._id }],
+        status: 'submitted_for_review',
+      }),
+    ]);
+
+    const matchedDept = user.department ? findMatchingDepartment(allDepartments, user.department) : null;
+    const plainPassword = decryptCredential(user.encryptedPassword);
+
+    const assignedAdminObj = staffAssignment && (staffAssignment as any).adminId
+      ? {
+          id: (staffAssignment as any).adminId._id,
+          name: (staffAssignment as any).adminId.name,
+          universityId: (staffAssignment as any).adminId.universityId,
+          email: (staffAssignment as any).adminId.email,
+          department: (staffAssignment as any).adminId.department,
+        }
+      : null;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        privacy: {
+          id: user._id,
+          universityId: user.universityId,
+          name: user.name,
+          email: user.email,
+          phone: user.phone,
+          role: user.role,
+          isPrimarySuperAdmin: user.universityId === PRIMARY_SUPER_ADMIN_ID,
+          isExecutiveAdmin: Boolean(user.isExecutiveAdmin),
+          isProfileComplete: user.isProfileComplete !== false,
+          canCreateSuperAdminTasks: Boolean(user.canCreateSuperAdminTasks),
+          isActive: user.isActive,
+          department: user.department || null,
+          baseDepartment: user.baseDepartment || null,
+          departmentId: matchedDept ? String(matchedDept._id) : null,
+          departmentCode: matchedDept?.code || null,
+          plainPassword,
+          hasEncryptedPassword: Boolean(plainPassword),
+          passwordAlgorithm: 'Bcrypt (10 rounds)',
+          assignedAdmin: assignedAdminObj,
+          managedStaffCount,
+          verifiedRecord: verifiedRecord
+            ? {
+                id: verifiedRecord._id,
+                userType: verifiedRecord.userType,
+                designation: verifiedRecord.designation || null,
+                category: verifiedRecord.category || null,
+                createdAt: verifiedRecord.createdAt,
+              }
+            : null,
+          taskStats: {
+            total: assignedTasksCount,
+            completed: completedTasksCount,
+            inReview: inReviewTasksCount,
+            active: Math.max(0, assignedTasksCount - completedTasksCount),
+          },
+          createdAt: user.createdAt,
+          updatedAt: user.updatedAt,
+        },
+      },
+    });
+  } catch (error: any) {
+    console.error('Error fetching user privacy details:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Server Error' });
+  }
+};
+
+// PATCH /api/users/:id/privacy-password
+// Allows ONLY Primary Super Admin (10001) to set/reset a user's password and record it in the encrypted vault
+export const setUserPrivacyPassword = async (req: Request, res: Response) => {
+  try {
+    const operator = (req as any).user;
+    if (!operator || operator.universityId !== PRIMARY_SUPER_ADMIN_ID) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden. Only the Primary Super Admin (10001) can perform this action.',
+      });
+    }
+
+    const { newPassword } = req.body;
+    const cleanPassword = String(newPassword || '').trim();
+    if (cleanPassword.length < 6) {
+      return res.status(400).json({
+        success: false,
+        message: 'Password must be at least 6 characters long.',
+      });
+    }
+
+    const user = await User.findById(req.params.id).select('+encryptedPassword');
+    if (!user) {
+      return res.status(404).json({ success: false, message: 'User not found.' });
+    }
+
+    const saltRounds = 10;
+    user.passwordHash = await bcrypt.hash(cleanPassword, saltRounds);
+    user.encryptedPassword = encryptCredential(cleanPassword);
+    await user.save();
+
+    return res.status(200).json({
+      success: true,
+      message: `Password updated and stored in encrypted vault for ${user.name} (${user.universityId}).`,
+      data: {
+        plainPassword: cleanPassword,
+        hasEncryptedPassword: true,
+        updatedAt: user.updatedAt,
+      },
+    });
+  } catch (error: any) {
+    console.error('Error setting user privacy password:', error);
     return res.status(500).json({ success: false, message: error.message || 'Server Error' });
   }
 };

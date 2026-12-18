@@ -233,6 +233,50 @@ export interface User {
   rosterStaffCount?: number;
 }
 
+export interface UserPrivacyDetails {
+  id: string;
+  universityId: string;
+  name: string;
+  email: string;
+  phone: string;
+  role: string;
+  isPrimarySuperAdmin: boolean;
+  isExecutiveAdmin: boolean;
+  isProfileComplete: boolean;
+  canCreateSuperAdminTasks: boolean;
+  isActive: boolean;
+  department: string | null;
+  baseDepartment: string | null;
+  departmentId: string | null;
+  departmentCode: string | null;
+  plainPassword: string | null;
+  hasEncryptedPassword: boolean;
+  passwordAlgorithm: string;
+  assignedAdmin: {
+    id: string;
+    name: string;
+    universityId: string;
+    email: string;
+    department: string | null;
+  } | null;
+  managedStaffCount: number;
+  verifiedRecord: {
+    id: string;
+    userType: string;
+    designation: string | null;
+    category: string | null;
+    createdAt: string;
+  } | null;
+  taskStats: {
+    total: number;
+    completed: number;
+    inReview: number;
+    active: number;
+  };
+  createdAt: string;
+  updatedAt: string;
+}
+
 export interface CommentAttachment {
   _id: string;
   filename: string;
@@ -731,6 +775,27 @@ export const api = {
    */
   getUserById: async (id: string): Promise<{ success: boolean; data: { user: User } }> => {
     return fetchWithAuth(`/api/users/${id}`);
+  },
+
+  /**
+   * Get full user privacy & security card details (Primary Super Admin 10001 only).
+   */
+  getUserPrivacyDetails: async (id: string): Promise<{ success: boolean; data: { privacy: UserPrivacyDetails } }> => {
+    return fetchWithAuth(`/api/users/${id}/privacy`);
+  },
+
+  /**
+   * Set or reset a user's password in encrypted vault (Primary Super Admin 10001 only).
+   */
+  setUserPrivacyPassword: async (
+    id: string,
+    newPassword: string
+  ): Promise<{ success: boolean; message: string; data: { plainPassword: string; hasEncryptedPassword: boolean; updatedAt: string } }> => {
+    return fetchWithAuth(`/api/users/${id}/privacy-password`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ newPassword }),
+    });
   },
 
   /**

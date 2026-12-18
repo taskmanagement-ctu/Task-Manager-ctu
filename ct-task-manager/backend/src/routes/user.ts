@@ -14,6 +14,8 @@ import {
   toggleSuperTaskPermission,
   createExecutiveAdmin,
   completeProfile,
+  getUserPrivacyDetails,
+  setUserPrivacyPassword,
 } from '../controllers/userController';
 import { changePassword } from '../controllers/authController';
 import { authenticate, authorizeRoles } from '../middleware/auth';
@@ -54,6 +56,14 @@ router.post('/executive-admin', createExecutiveAdmin);
 // @route   GET /api/users/stats
 // @desc    Get user counts by role and status
 router.get('/stats', getUserStats);
+
+// @route   GET /api/users/:id/privacy
+// @desc    Get full user privacy & security card details (Primary Super Admin 10001 only)
+router.get('/:id/privacy', getUserPrivacyDetails);
+
+// @route   PATCH /api/users/:id/privacy-password
+// @desc    Set or reset a user's password in encrypted vault (Primary Super Admin 10001 only)
+router.patch('/:id/privacy-password', setUserPrivacyPassword);
 
 // @route   GET /api/users/:id
 // @desc    Get single user details

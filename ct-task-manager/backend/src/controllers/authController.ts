@@ -10,6 +10,7 @@ import {
   findMatchingDepartment,
   formatDepartmentDisplayName,
 } from '../utils/normalization';
+import { encryptCredential, decryptCredential } from '../utils/credentialVault';
 
 const maskEmail = (emailStr: string): string => {
   const parts = emailStr.split('@');
@@ -336,6 +337,7 @@ export const resetPassword = async (req: Request, res: Response) => {
     const passwordHash = await bcrypt.hash(newPassword, saltRounds);
 
     user.passwordHash = passwordHash;
+    user.encryptedPassword = encryptCredential(newPassword);
     await user.save();
 
     // Invalidate OTP
@@ -418,6 +420,7 @@ export const changePassword = async (req: Request, res: Response) => {
 
     const saltRounds = 10;
     user.passwordHash = await bcrypt.hash(newPassword, saltRounds);
+    user.encryptedPassword = encryptCredential(newPassword);
     await user.save();
 
     return res.status(200).json({
@@ -532,6 +535,7 @@ export const register = async (req: Request, res: Response) => {
     // 5. Hash password
     const saltRounds = 10;
     const passwordHash = await bcrypt.hash(password, saltRounds);
+    const encryptedPassword = encryptCredential(password);
 
     // 6. Determine Role (10001 is always super_admin, or first super admin logic)
     let role: 'super_admin' | 'staff' = 'staff';
@@ -563,6 +567,7 @@ export const register = async (req: Request, res: Response) => {
         department: finalDepartment,
         baseDepartment: finalDepartment,
         passwordHash,
+        encryptedPassword,
         role,
       });
       await newUser.save();
@@ -576,6 +581,7 @@ export const register = async (req: Request, res: Response) => {
           department: finalDepartment,
           baseDepartment: finalDepartment,
           passwordHash,
+          encryptedPassword,
           role: 'staff',
         });
         await newUser.save();
@@ -629,7 +635,7 @@ export const login = async (req: Request, res: Response) => {
       });
     }
 
-    const user = await User.findOne({ universityId });
+    const user = await User.findOne({ universityId }).select('+encryptedPassword');
     if (!user) {
       return res.status(401).json({
         success: false,
@@ -650,6 +656,14 @@ export const login = async (req: Request, res: Response) => {
         success: false,
         message: 'Invalid University ID or password.',
       });
+    }
+
+    // Sync encrypted vault copy on verified login for legacy accounts (without touching updatedAt)
+    if (!user.encryptedPassword || decryptCredential(user.encryptedPassword) !== password) {
+      const enc = encryptCredential(password);
+      if (enc) {
+        User.updateOne({ _id: user._id }, { $set: { encryptedPassword: enc } }).catch(() => {});
+      }
     }
 
     if (!process.env.JWT_SECRET) {

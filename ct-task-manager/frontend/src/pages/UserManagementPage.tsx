@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { api, User, Department, SuperAdminInfo } from '../services/api';
+import { api, User, Department, SuperAdminInfo, UserPrivacyDetails } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { 
   Search, 
@@ -26,7 +26,14 @@ import {
   Plus,
   Eye,
   EyeOff,
-  Shield
+  Shield,
+  Lock,
+  Copy,
+  KeyRound,
+  Calendar,
+  Hash,
+  Clock,
+  Check
 } from 'lucide-react';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import PageSelector from '../components/PageSelector';
@@ -103,6 +110,104 @@ const UserManagementPage: React.FC = () => {
   const [showExecutivePassword, setShowExecutivePassword] = useState(false);
   const [isCreatingExecutive, setIsCreatingExecutive] = useState(false);
   const [executiveError, setExecutiveError] = useState<string | null>(null);
+
+  // User Privacy Card Modal State (Strictly Primary Super Admin 10001 only)
+  const isPrimaryRootAdmin = authUser?.universityId === '10001';
+  const [privacyModalOpen, setPrivacyModalOpen] = useState(false);
+  const [privacyLoading, setPrivacyLoading] = useState(false);
+  const [privacyError, setPrivacyError] = useState<string | null>(null);
+  const [privacyData, setPrivacyData] = useState<UserPrivacyDetails | null>(null);
+  const [showPrivacyPassword, setShowPrivacyPassword] = useState(false);
+  const [copiedField, setCopiedField] = useState<string | null>(null);
+  const [isEditingPrivacyPass, setIsEditingPrivacyPass] = useState(false);
+  const [privacyNewPassword, setPrivacyNewPassword] = useState('');
+  const [privacyPassSaving, setPrivacyPassSaving] = useState(false);
+  const [privacyPassMsg, setPrivacyPassMsg] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
+  const handleOpenPrivacyCard = async (targetUserId: string) => {
+    if (!isPrimaryRootAdmin || !targetUserId) return;
+    setPrivacyModalOpen(true);
+    setPrivacyLoading(true);
+    setPrivacyError(null);
+    setPrivacyData(null);
+    setShowPrivacyPassword(false);
+    setIsEditingPrivacyPass(false);
+    setPrivacyNewPassword('');
+    setPrivacyPassMsg(null);
+    setCopiedField(null);
+    try {
+      const res = await api.getUserPrivacyDetails(targetUserId);
+      if (res.success && res.data?.privacy) {
+        setPrivacyData(res.data.privacy);
+      } else {
+        setPrivacyError('Failed to load user privacy details.');
+      }
+    } catch (err: any) {
+      setPrivacyError(err.message || 'Unable to fetch user privacy details.');
+    } finally {
+      setPrivacyLoading(false);
+    }
+  };
+
+  const handleCopyPrivacyValue = async (key: string, value: string) => {
+    if (!value) return;
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(key);
+      setTimeout(() => setCopiedField((prev) => (prev === key ? null : prev)), 1800);
+    } catch {
+      // Fallback copy ignored
+    }
+  };
+
+  const handleSavePrivacyPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!privacyData || !isPrimaryRootAdmin) return;
+    const clean = privacyNewPassword.trim();
+    if (clean.length < 6) {
+      setPrivacyPassMsg({ type: 'error', text: 'Password must be at least 6 characters long.' });
+      return;
+    }
+    try {
+      setPrivacyPassSaving(true);
+      setPrivacyPassMsg(null);
+      const res = await api.setUserPrivacyPassword(privacyData.id, clean);
+      if (res.success) {
+        setPrivacyData((prev) =>
+          prev
+            ? {
+                ...prev,
+                plainPassword: res.data.plainPassword,
+                hasEncryptedPassword: res.data.hasEncryptedPassword,
+                updatedAt: res.data.updatedAt || prev.updatedAt,
+              }
+            : prev
+        );
+        setShowPrivacyPassword(true);
+        setIsEditingPrivacyPass(false);
+        setPrivacyNewPassword('');
+        setPrivacyPassMsg({ type: 'success', text: 'Password updated & saved in encrypted vault.' });
+      }
+    } catch (err: any) {
+      setPrivacyPassMsg({ type: 'error', text: err.message || 'Failed to update password.' });
+    } finally {
+      setPrivacyPassSaving(false);
+    }
+  };
+
+  const formatPrivacyDateTime = (dateStr?: string | null) => {
+    if (!dateStr) return '—';
+    const d = new Date(dateStr);
+    if (isNaN(d.getTime())) return '—';
+    const day = String(d.getDate()).padStart(2, '0');
+    const month = String(d.getMonth() + 1).padStart(2, '0');
+    const year = d.getFullYear();
+    const hours = d.getHours();
+    const mins = String(d.getMinutes()).padStart(2, '0');
+    const ampm = hours >= 12 ? 'PM' : 'AM';
+    const hr12 = String(hours % 12 || 12).padStart(2, '0');
+    return `${day}/${month}/${year}, ${hr12}:${mins} ${ampm}`;
+  };
 
   const handleExportUsers = async (format: 'excel' | 'pdf' | 'csv') => {
     try {
@@ -574,6 +679,17 @@ const UserManagementPage: React.FC = () => {
                       </span>
                     </div>
                   </div>
+                  {isPrimaryRootAdmin && (
+                    <button
+                      type="button"
+                      className="um-gov-privacy-btn"
+                      onClick={() => handleOpenPrivacyCard(sa.id || sa._id || '')}
+                      title="View User Privacy & Security Card"
+                    >
+                      <Lock size={12} />
+                      <span>Privacy</span>
+                    </button>
+                  )}
                 </div>
 
                 <div className="um-gov-card-footer">
@@ -612,18 +728,29 @@ const UserManagementPage: React.FC = () => {
                     </div>
                   </div>
                   {authUser?.universityId === '10001' && (
-                    <button
-                      type="button"
-                      className="um-gov-locate-btn"
-                      onClick={() => {
-                        setSearch(sa.universityId);
-                        setPage(1);
-                      }}
-                      title="Find in directory"
-                    >
-                      <Search size={12} />
-                      <span>Locate</span>
-                    </button>
+                    <div className="um-gov-card-actions-stack">
+                      <button
+                        type="button"
+                        className="um-gov-locate-btn"
+                        onClick={() => {
+                          setSearch(sa.universityId);
+                          setPage(1);
+                        }}
+                        title="Find in directory"
+                      >
+                        <Search size={12} />
+                        <span>Locate</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="um-gov-privacy-btn"
+                        onClick={() => handleOpenPrivacyCard(sa.id || sa._id || '')}
+                        title="View User Privacy & Security Card"
+                      >
+                        <Lock size={12} />
+                        <span>Privacy</span>
+                      </button>
+                    </div>
                   )}
                 </div>
 
@@ -682,18 +809,29 @@ const UserManagementPage: React.FC = () => {
                       </div>
                     </div>
                     {authUser?.universityId === '10001' && (
-                      <button
-                        type="button"
-                        className="um-gov-locate-btn"
-                        onClick={() => {
-                          setSearch(sa.universityId);
-                          setPage(1);
-                        }}
-                        title="Find in directory"
-                      >
-                        <Search size={12} />
-                        <span>Locate</span>
-                      </button>
+                      <div className="um-gov-card-actions-stack">
+                        <button
+                          type="button"
+                          className="um-gov-locate-btn"
+                          onClick={() => {
+                            setSearch(sa.universityId);
+                            setPage(1);
+                          }}
+                          title="Find in directory"
+                        >
+                          <Search size={12} />
+                          <span>Locate</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="um-gov-privacy-btn"
+                          onClick={() => handleOpenPrivacyCard(sa.id || sa._id || '')}
+                          title="View User Privacy & Security Card"
+                        >
+                          <Lock size={12} />
+                          <span>Privacy</span>
+                        </button>
+                      </div>
                     )}
                   </div>
 
@@ -964,6 +1102,19 @@ const UserManagementPage: React.FC = () => {
                     </button>
                     {activeDropdown === user.id && (
                       <div className="action-dropdown" ref={dropdownRef}>
+                        {isPrimaryRootAdmin && (
+                          <button
+                            className="dropdown-item privacy-item"
+                            onClick={() => {
+                              handleOpenPrivacyCard(user.id || (user as any)._id);
+                              setActiveDropdown(null);
+                            }}
+                            title="View confidential user privacy, credentials & audit card (Primary Root 10001 only)"
+                          >
+                            <Lock size={15} color="#7c3aed" />
+                            <span>User Privacy</span>
+                          </button>
+                        )}
                         {user.universityId !== '10001' && user.role !== 'super_admin' && user.isActive && (
                           <button 
                             className="dropdown-item" 
@@ -1161,6 +1312,19 @@ const UserManagementPage: React.FC = () => {
                 </button>
                 {activeDropdown === `mobile-${user.id}` && (
                   <div className="action-dropdown" ref={dropdownRef} style={{ top: '100%', right: '0', width: '100%' }}>
+                    {isPrimaryRootAdmin && (
+                      <button
+                        className="dropdown-item privacy-item"
+                        onClick={() => {
+                          handleOpenPrivacyCard(user.id || (user as any)._id);
+                          setActiveDropdown(null);
+                        }}
+                        title="View confidential user privacy, credentials & audit card (Primary Root 10001 only)"
+                      >
+                        <Lock size={15} color="#7c3aed" />
+                        <span>User Privacy</span>
+                      </button>
+                    )}
                     {user.universityId !== '10001' && user.role !== 'super_admin' && user.isActive && (
                       <button 
                         className="dropdown-item" 
@@ -1927,6 +2091,395 @@ const UserManagementPage: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* User Privacy & Credentials Card Modal (Strictly Primary Super Admin 10001 only) */}
+      {privacyModalOpen && isPrimaryRootAdmin && (
+        <div
+          className="modal-overlay um-privacy-overlay"
+          onClick={() => !privacyPassSaving && setPrivacyModalOpen(false)}
+        >
+          <div
+            className="um-privacy-modal-card"
+            onClick={(e) => e.stopPropagation()}
+          >
+            {/* Sleek Gradient Hero Header */}
+            <div className="um-privacy-hero">
+              <div className="um-privacy-hero-top">
+                <span className="um-privacy-root-pill">
+                  <Lock size={11} />
+                  <span>10001 Root Privacy Vault</span>
+                </span>
+                <button
+                  type="button"
+                  className="um-privacy-close-btn"
+                  onClick={() => setPrivacyModalOpen(false)}
+                  aria-label="Close privacy card"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              {privacyLoading ? (
+                <div className="um-privacy-hero-loading">
+                  <Loader2 size={24} className="um-spin-icon" />
+                  <span>Decrypting confidential user card...</span>
+                </div>
+              ) : privacyData ? (
+                <div className="um-privacy-hero-identity">
+                  <div
+                    className="um-privacy-avatar"
+                    style={{
+                      backgroundImage: `url(https://ui-avatars.com/api/?name=${encodeURIComponent(
+                        privacyData.name === 'Pending Setup' || !privacyData.name ? 'Admin' : privacyData.name
+                      )}&background=1e293b&color=f8fafc&bold=true)`,
+                    }}
+                  />
+                  <div className="um-privacy-hero-text">
+                    <div className="um-privacy-name-line">
+                      <h3>
+                        {privacyData.isExecutiveAdmin && (privacyData.name === 'Pending Setup' || !privacyData.name)
+                          ? 'Executive Admin (Pending Setup)'
+                          : privacyData.name}
+                      </h3>
+                      <span className={`um-privacy-status-dot ${privacyData.isActive ? 'active' : 'inactive'}`}>
+                        {privacyData.isActive ? 'Active' : 'Suspended'}
+                      </span>
+                    </div>
+                    <div className="um-privacy-hero-badges">
+                      <span className="um-privacy-uid-badge">
+                        <Hash size={11} /> ID: {privacyData.universityId}
+                      </span>
+                      <span className="um-privacy-role-badge">
+                        {privacyData.isPrimarySuperAdmin
+                          ? 'Primary Super Admin'
+                          : privacyData.isExecutiveAdmin
+                          ? 'Executive Super Admin'
+                          : privacyData.role === 'super_admin'
+                          ? 'Delegated Super Admin'
+                          : privacyData.role === 'department_admin'
+                          ? 'Department Admin'
+                          : 'Staff'}
+                      </span>
+                      {privacyData.department && (
+                        <span className="um-privacy-dept-pill">
+                          <Building2 size={11} /> {privacyData.department}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+
+            {/* Body */}
+            <div className="um-privacy-body">
+              {privacyError ? (
+                <div className="um-edit-error-alert" style={{ margin: '0.5rem 0' }}>
+                  <AlertCircle size={16} />
+                  <span>{privacyError}</span>
+                </div>
+              ) : privacyData ? (
+                <>
+                  {privacyPassMsg && (
+                    <div className={`um-privacy-toast ${privacyPassMsg.type}`}>
+                      {privacyPassMsg.type === 'success' ? <CheckCircle size={15} /> : <AlertCircle size={15} />}
+                      <span>{privacyPassMsg.text}</span>
+                    </div>
+                  )}
+
+                  <div className="um-privacy-grid">
+                    {/* Card 1: Security & Password Vault */}
+                    <div className="um-privacy-subcard security-card">
+                      <div className="um-privacy-subcard-head">
+                        <div className="um-privacy-subcard-title">
+                          <KeyRound size={15} color="#7c3aed" />
+                          <span>Credentials &amp; Password</span>
+                        </div>
+                        <button
+                          type="button"
+                          className="um-privacy-mini-action"
+                          onClick={() => {
+                            setIsEditingPrivacyPass(!isEditingPrivacyPass);
+                            setPrivacyPassMsg(null);
+                            setPrivacyNewPassword('');
+                          }}
+                        >
+                          <Pencil size={11} />
+                          <span>{isEditingPrivacyPass ? 'Cancel' : privacyData.plainPassword ? 'Reset' : 'Set Password'}</span>
+                        </button>
+                      </div>
+
+                      <div className="um-privacy-password-box">
+                        <div className="um-privacy-field-label">Account Password</div>
+                        {privacyData.plainPassword ? (
+                          <div className="um-privacy-pass-row">
+                            <code className="um-privacy-pass-value">
+                              {showPrivacyPassword ? privacyData.plainPassword : '••••••••••••'}
+                            </code>
+                            <div className="um-privacy-pass-actions">
+                              <button
+                                type="button"
+                                className="um-privacy-icon-btn"
+                                onClick={() => setShowPrivacyPassword(!showPrivacyPassword)}
+                                title={showPrivacyPassword ? 'Hide password' : 'Reveal password'}
+                              >
+                                {showPrivacyPassword ? <EyeOff size={14} /> : <Eye size={14} />}
+                              </button>
+                              <button
+                                type="button"
+                                className="um-privacy-icon-btn"
+                                onClick={() => handleCopyPrivacyValue('password', privacyData.plainPassword!)}
+                                title="Copy password"
+                              >
+                                {copiedField === 'password' ? <Check size={14} color="#10b981" /> : <Copy size={14} />}
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className="um-privacy-legacy-note">
+                            <ShieldAlert size={14} />
+                            <span>
+                              Legacy Bcrypt-only account (created before vault activation). It will auto-capture once this user logs in again, or click <strong>Set Password</strong> above to assign &amp; view one immediately.
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {isEditingPrivacyPass && (
+                        <form className="um-privacy-pass-form" onSubmit={handleSavePrivacyPassword}>
+                          <input
+                            type="text"
+                            className="um-privacy-pass-input"
+                            placeholder="Enter new password (min 6 chars)..."
+                            value={privacyNewPassword}
+                            onChange={(e) => setPrivacyNewPassword(e.target.value)}
+                            minLength={6}
+                            required
+                            disabled={privacyPassSaving}
+                            autoFocus
+                          />
+                          <button
+                            type="submit"
+                            className="um-privacy-pass-save-btn"
+                            disabled={privacyPassSaving}
+                          >
+                            {privacyPassSaving ? <Loader2 size={13} className="um-spin-icon" /> : <Check size={13} />}
+                            <span>Save</span>
+                          </button>
+                        </form>
+                      )}
+
+                      <div className="um-privacy-kv-list">
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Hash Protection</span>
+                          <span className="um-privacy-kv-v">{privacyData.passwordAlgorithm}</span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Profile Setup</span>
+                          <span className="um-privacy-kv-v">
+                            {privacyData.isProfileComplete ? 'Completed' : 'Pending First-Login Setup'}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 2: Contact & Identifiers */}
+                    <div className="um-privacy-subcard">
+                      <div className="um-privacy-subcard-head">
+                        <div className="um-privacy-subcard-title">
+                          <UserIcon size={15} color="#2563eb" />
+                          <span>Identity &amp; Contact</span>
+                        </div>
+                      </div>
+
+                      <div className="um-privacy-kv-list">
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">University ID</span>
+                          <span className="um-privacy-kv-v mono">
+                            {privacyData.universityId}
+                            <button
+                              type="button"
+                              className="um-privacy-copy-inline"
+                              onClick={() => handleCopyPrivacyValue('uid', privacyData.universityId)}
+                              title="Copy University ID"
+                            >
+                              {copiedField === 'uid' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
+                            </button>
+                          </span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Email Address</span>
+                          <span className="um-privacy-kv-v wrap">
+                            {!privacyData.email || privacyData.email.includes('placeholder') || privacyData.email === '-'
+                              ? 'Pending Setup'
+                              : privacyData.email}
+                            {privacyData.email && !privacyData.email.includes('placeholder') && privacyData.email !== '-' && (
+                              <button
+                                type="button"
+                                className="um-privacy-copy-inline"
+                                onClick={() => handleCopyPrivacyValue('email', privacyData.email)}
+                                title="Copy Email"
+                              >
+                                {copiedField === 'email' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
+                              </button>
+                            )}
+                          </span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Phone Number</span>
+                          <span className="um-privacy-kv-v">
+                            {!privacyData.phone || privacyData.phone === '0000000000' || privacyData.phone === '-'
+                              ? 'Not Set'
+                              : privacyData.phone}
+                          </span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Record ID</span>
+                          <span className="um-privacy-kv-v mono small">
+                            {privacyData.id}
+                            <button
+                              type="button"
+                              className="um-privacy-copy-inline"
+                              onClick={() => handleCopyPrivacyValue('recordId', privacyData.id)}
+                              title="Copy User Record ID"
+                            >
+                              {copiedField === 'recordId' ? <Check size={12} color="#10b981" /> : <Copy size={12} />}
+                            </button>
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Card 3: Role, Department & Access Scope */}
+                    <div className="um-privacy-subcard">
+                      <div className="um-privacy-subcard-head">
+                        <div className="um-privacy-subcard-title">
+                          <Building2 size={15} color="#059669" />
+                          <span>Role &amp; Department Scope</span>
+                        </div>
+                      </div>
+
+                      <div className="um-privacy-kv-list">
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Current Role</span>
+                          <span className="um-privacy-kv-v" style={{ textTransform: 'capitalize', fontWeight: 600 }}>
+                            {privacyData.role.replace(/_/g, ' ')}
+                          </span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Department</span>
+                          <span className="um-privacy-kv-v">{privacyData.department || 'Unassigned'}</span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Dept ID / Code</span>
+                          <span className="um-privacy-kv-v mono small">
+                            {privacyData.departmentId
+                              ? `${privacyData.departmentCode ? `[${privacyData.departmentCode}] ` : ''}${privacyData.departmentId}`
+                              : 'N/A'}
+                          </span>
+                        </div>
+                        {privacyData.baseDepartment && privacyData.baseDepartment !== privacyData.department && (
+                          <div className="um-privacy-kv-row">
+                            <span className="um-privacy-kv-k">Base Department</span>
+                            <span className="um-privacy-kv-v">{privacyData.baseDepartment}</span>
+                          </div>
+                        )}
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Cross-Dept Tasks</span>
+                          <span className="um-privacy-kv-v">
+                            {privacyData.canCreateSuperAdminTasks ? 'Authorized (University-wide)' : 'Standard Scope'}
+                          </span>
+                        </div>
+                        {privacyData.role === 'staff' && (
+                          <div className="um-privacy-kv-row">
+                            <span className="um-privacy-kv-k">Reporting Lead</span>
+                            <span className="um-privacy-kv-v">
+                              {privacyData.assignedAdmin
+                                ? `${privacyData.assignedAdmin.name} (${privacyData.assignedAdmin.universityId})`
+                                : 'Unassigned'}
+                            </span>
+                          </div>
+                        )}
+                        {privacyData.role === 'department_admin' && (
+                          <div className="um-privacy-kv-row">
+                            <span className="um-privacy-kv-k">Assigned Staff</span>
+                            <span className="um-privacy-kv-v">{privacyData.managedStaffCount} Staff Members</span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Card 4: Timeline & Activity Audit */}
+                    <div className="um-privacy-subcard">
+                      <div className="um-privacy-subcard-head">
+                        <div className="um-privacy-subcard-title">
+                          <Calendar size={15} color="#d97706" />
+                          <span>Account Audit &amp; Activity</span>
+                        </div>
+                      </div>
+
+                      <div className="um-privacy-kv-list">
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Added On</span>
+                          <span className="um-privacy-kv-v">
+                            <Clock size={12} style={{ marginRight: '4px', opacity: 0.65 }} />
+                            {formatPrivacyDateTime(privacyData.createdAt)}
+                          </span>
+                        </div>
+                        <div className="um-privacy-kv-row">
+                          <span className="um-privacy-kv-k">Last Updated</span>
+                          <span className="um-privacy-kv-v">{formatPrivacyDateTime(privacyData.updatedAt)}</span>
+                        </div>
+                        {privacyData.verifiedRecord && (
+                          <div className="um-privacy-kv-row">
+                            <span className="um-privacy-kv-k">Directory Type</span>
+                            <span className="um-privacy-kv-v" style={{ textTransform: 'capitalize' }}>
+                              {privacyData.verifiedRecord.userType}
+                              {privacyData.verifiedRecord.designation ? ` • ${privacyData.verifiedRecord.designation}` : ''}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="um-privacy-stats-strip">
+                        <div className="um-privacy-stat-pill">
+                          <strong>{privacyData.taskStats.total}</strong>
+                          <span>Total Tasks</span>
+                        </div>
+                        <div className="um-privacy-stat-pill">
+                          <strong>{privacyData.taskStats.active}</strong>
+                          <span>Active</span>
+                        </div>
+                        <div className="um-privacy-stat-pill">
+                          <strong>{privacyData.taskStats.inReview}</strong>
+                          <span>In Review</span>
+                        </div>
+                        <div className="um-privacy-stat-pill">
+                          <strong>{privacyData.taskStats.completed}</strong>
+                          <span>Done</span>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                </>
+              ) : null}
+            </div>
+
+            <div className="um-privacy-footer">
+              <span className="um-privacy-footer-note">
+                <Shield size={13} /> Restricted to Primary Super Admin (10001)
+              </span>
+              <button
+                type="button"
+                className="btn-paginate"
+                onClick={() => setPrivacyModalOpen(false)}
+              >
+                Close
+              </button>
+            </div>
           </div>
         </div>
       )}

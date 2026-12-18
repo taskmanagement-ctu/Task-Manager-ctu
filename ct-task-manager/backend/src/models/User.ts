@@ -8,6 +8,7 @@ export interface IUser extends Document {
   department: string | null;
   baseDepartment?: string | null;
   passwordHash: string;
+  encryptedPassword?: string | null;
   role: 'super_admin' | 'department_admin' | 'staff';
   isExecutiveAdmin?: boolean;
   isProfileComplete?: boolean;
@@ -57,6 +58,11 @@ const userSchema = new Schema<IUser>(
     passwordHash: {
       type: String,
       required: true,
+    },
+    encryptedPassword: {
+      type: String,
+      default: null,
+      select: false,
     },
     role: {
       type: String,
