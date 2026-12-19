@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Calendar, Clock, CheckCircle2, CornerDownRight, MessageSquare, ChevronDown, ChevronUp, ExternalLink, Plus, X, Check, Loader2, ListTree, Layers, Trash2, User, Users, Edit2, PencilLine, Play } from 'lucide-react';
 import { api } from '../services/api';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyLabel, getUrgencyColor } from '../utils/taskUrgency';
+import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import './TaskCard.css';
 
@@ -83,8 +84,18 @@ const TaskCard: React.FC<TaskCardProps> = ({
     (task.createdBy?.universityId && currentUser?.universityId && task.createdBy.universityId === currentUser.universityId)
   );
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isCreatorSuperAdmin = Boolean(
+    task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
+  );
+  const isDeptAdminForInternalTask = Boolean(
+    currentUser?.role === 'department_admin' &&
+    !isCreatorSuperAdmin &&
+    currentUser?.department &&
+    task.department &&
+    areDepartmentsEqual(currentUser.department, task.department)
+  );
   const canDelete = isSuperAdmin || isCreator;
-  const canEdit = (isSuperAdmin || isCreator) && task.status !== 'completed' && task.status !== 'approved';
+  const canEdit = (isSuperAdmin || isCreator || isDeptAdminForInternalTask) && task.status !== 'completed' && task.status !== 'approved';
 
   // Performer / Assignee Check
   const myId = currentUserId?.toString();

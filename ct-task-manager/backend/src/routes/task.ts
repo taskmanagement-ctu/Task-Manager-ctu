@@ -26,6 +26,7 @@ import {
   triggerDeadlineCheck,
   getDeadlineRequests,
   getSuperAdminDashboardStats,
+  getDeptDashboardStats,
   holdTask,
   resumeTask
 } from '../controllers/taskController';
@@ -55,6 +56,11 @@ router.get('/naac-report', authorizeRoles('super_admin', 'department_admin', 'st
 // @desc    Get real-time Super Admin dashboard metrics, schools attention breakdown, and recent oversight tasks
 // @access  Super Admin
 router.get('/dashboard-stats', authorizeRoles('super_admin'), getSuperAdminDashboardStats);
+
+// @route   GET /api/tasks/dept-dashboard-stats
+// @desc    Get real-time Department Admin dashboard metrics across all active and historical department tasks
+// @access  Department Admin, Super Admin
+router.get('/dept-dashboard-stats', authorizeRoles('department_admin', 'super_admin'), getDeptDashboardStats);
 
 // @route   GET /api/tasks/deadline-requests
 // @desc    Get deadline extension requests with status filtering

@@ -10,6 +10,7 @@ import {
   getUserProfile,
   updateUserProfile,
   changeDepartmentAdmin,
+  previewDepartmentAdminHandoff,
   transferSuperAdmin,
   toggleSuperTaskPermission,
   createExecutiveAdmin,
@@ -84,6 +85,10 @@ router.patch('/:id/status', updateUserStatus);
 // @route   DELETE /api/users/:id
 // @desc    Permanently delete user from database
 router.delete('/:id', deleteUser);
+
+// @route   GET /api/users/department-admin-handoff-preview
+// @desc    Preview team members, active tasks, pending reviews, and history impacted by changing a department's admin
+router.get('/department-admin-handoff-preview', previewDepartmentAdminHandoff);
 
 // @route   POST /api/users/change-department-admin
 // @desc    Change department admin, transferring active team assignments and setting old admin to unassigned staff

@@ -6,9 +6,113 @@ import mongoose from 'mongoose';
 import { createNotification } from './notificationController';
 import { sendTaskAssignedEmail } from '../services/emailService';
 import {
+  areDepartmentsEqual,
   findMatchingDepartment,
   formatDepartmentDisplayName,
+  normalizeDepartmentName,
 } from '../utils/normalization';
+import {
+  findActiveDepartmentAdmin,
+  resolveCanonicalDepartmentName,
+} from '../services/departmentAdminHandoff';
+
+const escapeRegexStr = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const buildDepartmentRegex = (rawDept: string): RegExp => {
+  const norm = normalizeDepartmentName(rawDept);
+  if (!norm) {
+    return new RegExp(`^${escapeRegexStr(rawDept.trim())}$`, 'i');
+  }
+  const tokens = norm.split(' ').filter(Boolean).map((tok) => {
+    if (tok === 'and') return '(?:&|and)';
+    if (tok === 'department') return '(?:dept\\.?|department)';
+    return escapeRegexStr(tok);
+  });
+  return new RegExp(`^\\s*${tokens.join('[\\s,.-]+')}\\s*$`, 'i');
+};
+
+const getDepartmentFilterCondition = async (rawDept: string | null | undefined) => {
+  if (!rawDept || !rawDept.trim()) return null;
+  const canonical = await resolveCanonicalDepartmentName(rawDept);
+  const regexList: RegExp[] = [buildDepartmentRegex(rawDept)];
+  if (canonical && canonical !== rawDept) {
+    regexList.push(buildDepartmentRegex(canonical));
+  }
+  const uniqueStrings = Array.from(new Set([rawDept.trim(), ...(canonical ? [canonical] : [])]));
+  return {
+    $or: [
+      { department: { $in: uniqueStrings } },
+      ...regexList.map((rx) => ({ department: { $regex: rx } })),
+    ],
+  };
+};
+
+const resolveTaskDepartment = async (
+  creator: any,
+  assigneeIds: string[],
+  parentTask?: any
+): Promise<string | null> => {
+  const validIds = assigneeIds.filter((id) => mongoose.Types.ObjectId.isValid(id));
+  if (validIds.length > 0) {
+    const assigneeUsers = await User.find({ _id: { $in: validIds } })
+      .select('_id role department')
+      .lean();
+    const byId = new Map<string, any>();
+    for (const u of assigneeUsers as any[]) byId.set(u._id.toString(), u);
+    for (const id of validIds) {
+      const u = byId.get(id);
+      if (u?.department && u.role !== 'super_admin') {
+        return resolveCanonicalDepartmentName(u.department);
+      }
+    }
+    for (const id of validIds) {
+      const u = byId.get(id);
+      if (u?.department) {
+        return resolveCanonicalDepartmentName(u.department);
+      }
+    }
+  }
+  if (parentTask?.department) {
+    return resolveCanonicalDepartmentName(parentTask.department);
+  }
+  if (creator?.department && creator.role !== 'super_admin') {
+    return resolveCanonicalDepartmentName(creator.department);
+  }
+  if (creator?.department) {
+    return resolveCanonicalDepartmentName(creator.department);
+  }
+  return null;
+};
+
+const checkIsCreatorSuperAdmin = async (task: any): Promise<boolean> => {
+  if (!task?.createdBy) return false;
+  if (typeof task.createdBy === 'object' && task.createdBy.role) {
+    return task.createdBy.role === 'super_admin';
+  }
+  const creator = await User.findById(task.createdBy).select('role').lean();
+  return Boolean(creator && (creator as any).role === 'super_admin');
+};
+
+const isCurrentDeptAdminForInternalTask = async (user: any, task: any): Promise<boolean> => {
+  if (!user || user.role !== 'department_admin') return false;
+  if (!user.department || !task?.department) return false;
+  if (!areDepartmentsEqual(user.department, task.department)) return false;
+  const isCreatorSuperAdmin = await checkIsCreatorSuperAdmin(task);
+  return !isCreatorSuperAdmin;
+};
+
+const resolveCurrentDeptAdminReviewerId = async (
+  task: any,
+  fallbackUserId: mongoose.Types.ObjectId | null
+): Promise<mongoose.Types.ObjectId | null> => {
+  if (task?.department) {
+    const activeAdmin = await findActiveDepartmentAdmin(task.department);
+    if (activeAdmin) {
+      return activeAdmin._id as mongoose.Types.ObjectId;
+    }
+  }
+  return fallbackUserId;
+};
 
 /** Helper to check if a Department Admin can assign/manage a specific staff member */
 const checkAdminStaffPermission = async (adminId: string, staffId: string) => {
@@ -84,13 +188,14 @@ export const createTask = async (req: Request, res: Response) => {
     }
 
     let parsedIsSubtask = isSubtask === 'true' || isSubtask === true;
+    let parentTaskDoc: any = null;
 
     if (parsedIsSubtask) {
       if (!parentTaskId) {
         return res.status(400).json({ success: false, message: 'Parent Task is required for subtasks.' });
       }
-      const parent = await Task.findById(parentTaskId);
-      if (!parent || parent.isSubtask) {
+      parentTaskDoc = await Task.findById(parentTaskId);
+      if (!parentTaskDoc || parentTaskDoc.isSubtask) {
         return res.status(400).json({ success: false, message: 'Invalid Parent Task.' });
       }
     }
@@ -209,6 +314,7 @@ export const createTask = async (req: Request, res: Response) => {
     if (requestedMode === 'shared' && uniqueAssigneeIds.length > 0) {
       const primaryAssignee = validatedAssignees[0]?.assigneeId || null;
       const wfType = validatedAssignees[0]?.workflowType;
+      const taskDepartment = await resolveTaskDepartment(user, uniqueAssigneeIds, parentTaskDoc);
 
       const task = new Task({
         title,
@@ -219,6 +325,7 @@ export const createTask = async (req: Request, res: Response) => {
         coAssignees: uniqueAssigneeIds,
         assignmentMode: 'shared',
         workflowType: wfType,
+        department: taskDepartment,
         priority: normalizedPriority,
         attachments: attachmentIds,
         requiredCompletionExtensions: parsedExtensions,
@@ -278,6 +385,11 @@ export const createTask = async (req: Request, res: Response) => {
       createdTasks.push(populatedTask);
     } else {
       for (const info of validatedAssignees) {
+        const taskDepartment = await resolveTaskDepartment(
+          user,
+          info.assigneeId ? [info.assigneeId] : [],
+          parentTaskDoc
+        );
         const task = new Task({
           title,
           description,
@@ -287,6 +399,7 @@ export const createTask = async (req: Request, res: Response) => {
           coAssignees: info.assigneeId ? [info.assigneeId] : [],
           assignmentMode: 'individual',
           workflowType: info.workflowType,
+          department: taskDepartment,
           priority: normalizedPriority,
           attachments: attachmentIds,
           requiredCompletionExtensions: parsedExtensions,
@@ -370,6 +483,7 @@ const populateTaskQuery = (taskQuery: any) =>
     .populate('ratedBy', 'name role universityId')
     .populate('ratedUser', 'name role department universityId')
     .populate('pausedBy', 'name role universityId')
+    .populate('handedOverFrom', 'name role universityId department')
     .populate('parentTaskId', 'taskId title')
     .populate('extensionRequest.requestedBy', 'name role department universityId email')
     .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
@@ -600,6 +714,100 @@ export const getSuperAdminDashboardStats = async (req: Request, res: Response) =
   }
 };
 
+// GET /api/tasks/dept-dashboard-stats
+export const getDeptDashboardStats = async (req: Request, res: Response) => {
+  try {
+    const user = req.user;
+    if (!user || !['department_admin', 'super_admin'].includes(user.role)) {
+      return res.status(403).json({ success: false, message: 'Forbidden. Admin access required.' });
+    }
+
+    const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
+    const myStaffIds = myStaffAssignments.map((a) => a.staffId);
+    const deptFilterCond = await getDepartmentFilterCondition(user.department);
+
+    const visibilityQuery: any = {
+      $or: [
+        { createdBy: user._id },
+        { assignedTo: user._id },
+        { delegatedTo: user._id },
+        { coAssignees: user._id },
+        { assignedTo: { $in: myStaffIds } },
+        { delegatedTo: { $in: myStaffIds } },
+        { coAssignees: { $in: myStaffIds } },
+        { currentReviewer: user._id },
+        ...(deptFilterCond ? deptFilterCond.$or : []),
+      ],
+    };
+
+    const allTasksSlim = await Task.find(visibilityQuery)
+      .select('status deadline priority reviewStage submittedAt completedAt updatedAt createdAt')
+      .lean();
+
+    const now = new Date();
+    const totalTasks = allTasksSlim.length;
+    let completedTasks = 0;
+    let activeTasks = 0;
+    let highPriorityTasks = 0;
+    let pendingReviewTasks = 0;
+
+    for (const t of allTasksSlim as any[]) {
+      const isCompleted = COMPLETED_TASK_STATUSES.includes(t.status);
+      const isHeld = t.status === 'on_hold';
+      if (isCompleted) {
+        completedTasks += 1;
+      } else if (!isHeld) {
+        activeTasks += 1;
+        let isHighOrOverdue = false;
+        if (!t.deadline) {
+          isHighOrOverdue = String(t.priority || '').toLowerCase().trim() === 'high';
+        } else {
+          const deadlineDay = new Date(t.deadline);
+          const compDate =
+            t.status === 'submitted_for_review' && (t.submittedAt || t.completedAt || t.updatedAt)
+              ? new Date(t.submittedAt || t.completedAt || t.updatedAt)
+              : now;
+          deadlineDay.setHours(0, 0, 0, 0);
+          const compDay = new Date(compDate);
+          compDay.setHours(0, 0, 0, 0);
+          const diffDays = Math.ceil((deadlineDay.getTime() - compDay.getTime()) / (1000 * 60 * 60 * 24));
+          const manualPriority = String(t.priority || '').toLowerCase().trim();
+          if (diffDays < 0) {
+            isHighOrOverdue = true;
+          } else if (manualPriority) {
+            isHighOrOverdue = manualPriority === 'high' || manualPriority === 'red';
+          } else {
+            isHighOrOverdue = diffDays <= 5;
+          }
+        }
+        if (isHighOrOverdue) {
+          highPriorityTasks += 1;
+        }
+      }
+      if (t.status === 'submitted_for_review' && t.reviewStage === 'department_admin') {
+        pendingReviewTasks += 1;
+      }
+    }
+
+    const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        totalTasks,
+        completedTasks,
+        completionRate,
+        activeTasks,
+        highPriorityTasks,
+        pendingReviewTasks,
+      },
+    });
+  } catch (error) {
+    console.error('Error fetching department dashboard stats:', error);
+    return res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 // GET /api/tasks
 export const getTasks = async (req: Request, res: Response) => {
   try {
@@ -628,9 +836,11 @@ export const getTasks = async (req: Request, res: Response) => {
         { coAssignees: user._id }
       ];
     } else if (user.role === 'department_admin') {
-      // Department admin sees tasks they created, assigned/delegated to them, or assigned/delegated to their staff
+      // Department admin sees tasks they created, assigned/delegated to them, assigned/delegated to their active staff,
+      // awaiting their review, OR belonging to their department (including historical tasks from previous admins)
       const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
       const myStaffIds = myStaffAssignments.map(a => a.staffId);
+      const deptFilterCond = await getDepartmentFilterCondition(user.department);
       
       query.$or = [
         { createdBy: user._id },
@@ -640,7 +850,8 @@ export const getTasks = async (req: Request, res: Response) => {
         { assignedTo: { $in: myStaffIds } },
         { delegatedTo: { $in: myStaffIds } },
         { coAssignees: { $in: myStaffIds } },
-        { currentReviewer: user._id }
+        { currentReviewer: user._id },
+        ...(deptFilterCond ? deptFilterCond.$or : [])
       ];
     } else if (user.role === 'super_admin') {
       const teamOnly = req.query.teamOnly === 'true';
@@ -893,6 +1104,7 @@ export const getTaskById = async (req: Request, res: Response) => {
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
       .populate('pausedBy', 'name role universityId')
+      .populate('handedOverFrom', 'name role universityId department')
       .populate('parentTaskId', 'taskId title')
       .populate('extensionRequest.requestedBy', 'name role department universityId email')
       .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
@@ -950,7 +1162,9 @@ export const getTaskById = async (req: Request, res: Response) => {
       if (task.createdBy._id?.toString() === user._id.toString() || task.createdBy.toString() === user._id.toString()) allowed = true;
       else if (task.assignedTo && (task.assignedTo._id?.toString() === user._id.toString() || task.assignedTo.toString() === user._id.toString())) allowed = true;
       else if (task.delegatedTo && (task.delegatedTo._id?.toString() === user._id.toString() || task.delegatedTo.toString() === user._id.toString())) allowed = true;
+      else if (task.currentReviewer && task.currentReviewer.toString() === user._id.toString()) allowed = true;
       else if (inCoAssignees) allowed = true;
+      else if (user.department && task.department && areDepartmentsEqual(user.department, task.department)) allowed = true;
       else if (task.assignedTo) {
         const staffId = task.assignedTo._id ? task.assignedTo._id.toString() : task.assignedTo.toString();
         const hasPerm = await checkAdminStaffPermission(user._id.toString(), staffId);
@@ -1009,7 +1223,10 @@ export const updateTask = async (req: Request, res: Response) => {
     if (user.role === 'staff') {
       return res.status(403).json({ success: false, message: 'Forbidden. Staff cannot edit task content.' });
     } else if (task.createdBy.toString() !== user._id.toString() && user.role !== 'super_admin') {
-      return res.status(403).json({ success: false, message: 'Forbidden. You cannot edit a task that you did not create.' });
+      const canManageInternal = await isCurrentDeptAdminForInternalTask(user, task);
+      if (!canManageInternal) {
+        return res.status(403).json({ success: false, message: 'Forbidden. You cannot edit a task that you did not create.' });
+      }
     }
 
     // Allow editing until task is finished (completed or approved)
@@ -1132,8 +1349,10 @@ export const assignTask = async (req: Request, res: Response) => {
     if (assignedTo === null) {
       // Unassign
       if (user.role === 'department_admin') {
+        const canManageInternal = await isCurrentDeptAdminForInternalTask(user, task);
         const canUnassign = 
           task.createdBy.toString() === user._id.toString() ||
+          canManageInternal ||
           (task.assignedTo && task.assignedTo.toString() === user._id.toString()) ||
           (task.assignedTo && await checkAdminStaffPermission(user._id.toString(), task.assignedTo.toString()));
           
@@ -1161,8 +1380,10 @@ export const assignTask = async (req: Request, res: Response) => {
         }
         
         // Ensure dept admin can actually touch this task
+        const canManageInternal = await isCurrentDeptAdminForInternalTask(user, task);
         const canTouch = 
           task.createdBy.toString() === user._id.toString() ||
+          canManageInternal ||
           (task.assignedTo && task.assignedTo.toString() === user._id.toString()) ||
           (task.assignedTo && await checkAdminStaffPermission(user._id.toString(), task.assignedTo.toString()));
           
@@ -1187,9 +1408,10 @@ export const assignTask = async (req: Request, res: Response) => {
 
       // Delegation / Assignment logic
       const isCreator = task.createdBy.toString() === user._id.toString();
+      const canManageInternal = !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
 
-      if (user.role === 'department_admin' && isCreator) {
-        // If Dept Admin created the task, assign directly to target staff (Dept Admin is creator, not assignee)
+      if (user.role === 'department_admin' && (isCreator || canManageInternal)) {
+        // Internal dept task (created by current or previous dept admin): assign directly to target staff
         task.assignedTo = assignedTo;
         task.delegatedTo = null;
       } else if (
@@ -1204,6 +1426,10 @@ export const assignTask = async (req: Request, res: Response) => {
         task.assignedTo = assignedTo; // Normal assignment
         task.delegatedTo = null; // Clear delegation if any
       }
+
+      if (!task.department && targetUser.department && targetUser.role !== 'super_admin') {
+        task.department = await resolveCanonicalDepartmentName(targetUser.department);
+      }
     }
 
     await task.save();
@@ -1217,6 +1443,7 @@ export const assignTask = async (req: Request, res: Response) => {
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
       .populate('pausedBy', 'name role universityId')
+      .populate('handedOverFrom', 'name role universityId department')
       .populate('parentTaskId', 'taskId title');
 
     // Notify the assigned/delegated user
@@ -1295,8 +1522,10 @@ export const updateTaskStatus = async (req: Request, res: Response) => {
       }
     } else if (user.role === 'department_admin') {
       const isCoAssignee = Array.isArray(task.coAssignees) && task.coAssignees.some((ca: any) => (ca._id?.toString() || ca.toString()) === user._id.toString());
+      const canManageInternal = await isCurrentDeptAdminForInternalTask(user, task);
       const canChange = 
         task.createdBy.toString() === user._id.toString() ||
+        canManageInternal ||
         (task.assignedTo && task.assignedTo.toString() === user._id.toString()) ||
         (task.delegatedTo && task.delegatedTo.toString() === user._id.toString()) ||
         isCoAssignee ||
@@ -1455,17 +1684,19 @@ export const submitReview = async (req: Request, res: Response) => {
     const isCreatorSuperAdmin = Boolean(creator && creator.role === 'super_admin');
 
     if (task.isSubtask) {
-      // Subtasks go directly to their creator for final review
-      task.reviewStage = creator?.role === 'department_admin' ? 'department_admin' : 'super_admin';
-      task.currentReviewer = task.createdBy;
+      // Subtasks go directly to their creator (or current dept admin if creator was a previous dept admin)
+      task.reviewStage = isCreatorSuperAdmin ? 'super_admin' : 'department_admin';
+      task.currentReviewer = isCreatorSuperAdmin
+        ? task.createdBy
+        : await resolveCurrentDeptAdminReviewerId(task, task.createdBy);
     } else if (task.delegatedTo && task.delegatedTo.toString() === user._id.toString()) {
-      // Delegated task submitted by staff: goes to Dept Admin
+      // Delegated task submitted by staff: goes to current Dept Admin
       task.reviewStage = 'department_admin';
-      task.currentReviewer = task.assignedTo;
+      task.currentReviewer = await resolveCurrentDeptAdminReviewerId(task, task.assignedTo);
     } else if (!isCreatorSuperAdmin) {
-      // Task was created by Dept Admin -> goes directly to Dept Admin (Creator) for review & final approval
+      // Task was created by a Dept Admin -> goes directly to current Dept Admin for review & final approval
       task.reviewStage = 'department_admin';
-      task.currentReviewer = task.createdBy;
+      task.currentReviewer = await resolveCurrentDeptAdminReviewerId(task, task.createdBy);
     } else {
       // Task created by Super Admin -> goes to Super Admin
       task.reviewStage = 'super_admin';
@@ -1619,7 +1850,14 @@ export const reviewTask = async (req: Request, res: Response) => {
       if (task.reviewStage === 'super_admin') {
         return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin can perform final review.' });
       } else if (task.reviewStage === 'department_admin') {
-        if (!task.currentReviewer || task.currentReviewer.toString() !== user._id.toString()) {
+        const isAssignedReviewer = Boolean(task.currentReviewer && task.currentReviewer.toString() === user._id.toString());
+        const isCurrentDeptAdmin = Boolean(
+          user.role === 'department_admin' &&
+          user.department &&
+          task.department &&
+          areDepartmentsEqual(user.department, task.department)
+        );
+        if (!isAssignedReviewer && !isCurrentDeptAdmin) {
           return res.status(403).json({ success: false, message: 'Forbidden. You are not the reviewer for this task.' });
         }
       } else {
@@ -1823,8 +2061,10 @@ export const createSubtask = async (req: Request, res: Response) => {
 
     // Check if Dept Admin can create subtasks on this parent
     if (user.role === 'department_admin' && !user.canCreateSuperAdminTasks) {
+      const canManageInternal = await isCurrentDeptAdminForInternalTask(user, parentTask);
       const canManageParent = 
         parentTask.createdBy.toString() === user._id.toString() ||
+        canManageInternal ||
         (parentTask.assignedTo && parentTask.assignedTo.toString() === user._id.toString()) ||
         (parentTask.assignedTo && await checkAdminStaffPermission(user._id.toString(), parentTask.assignedTo.toString()));
         
@@ -1912,6 +2152,7 @@ export const createSubtask = async (req: Request, res: Response) => {
     if (requestedMode === 'shared' && uniqueAssigneeIds.length > 0) {
       const primaryAssignee = validatedAssignees[0]?.assigneeId || null;
       const wfType = validatedAssignees[0]?.workflowType;
+      const subtaskDepartment = await resolveTaskDepartment(user, uniqueAssigneeIds, parentTask);
 
       const subtask = new Task({
         title,
@@ -1922,6 +2163,7 @@ export const createSubtask = async (req: Request, res: Response) => {
         coAssignees: uniqueAssigneeIds,
         assignmentMode: 'shared',
         workflowType: wfType,
+        department: subtaskDepartment,
         priority: normalizedPriority,
         isSubtask: true,
         parentTaskId: parentTask._id
@@ -1979,6 +2221,11 @@ export const createSubtask = async (req: Request, res: Response) => {
       createdSubtasks.push(populatedSubtask);
     } else {
       for (const info of validatedAssignees) {
+        const subtaskDepartment = await resolveTaskDepartment(
+          user,
+          info.assigneeId ? [info.assigneeId] : [],
+          parentTask
+        );
         const subtask = new Task({
           title,
           description,
@@ -1988,6 +2235,7 @@ export const createSubtask = async (req: Request, res: Response) => {
           coAssignees: info.assigneeId ? [info.assigneeId] : [],
           assignmentMode: 'individual',
           workflowType: info.workflowType,
+          department: subtaskDepartment,
           priority: normalizedPriority,
           isSubtask: true,
           parentTaskId: parentTask._id
@@ -2072,6 +2320,7 @@ export const getSubtasks = async (req: Request, res: Response) => {
     } else if (user.role === 'department_admin') {
       const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
       const myStaffIds = myStaffAssignments.map(a => a.staffId);
+      const deptFilterCond = await getDepartmentFilterCondition(user.department);
       
       query.$or = [
         { createdBy: user._id },
@@ -2081,7 +2330,8 @@ export const getSubtasks = async (req: Request, res: Response) => {
         { assignedTo: { $in: myStaffIds } },
         { delegatedTo: { $in: myStaffIds } },
         { coAssignees: { $in: myStaffIds } },
-        { currentReviewer: user._id }
+        { currentReviewer: user._id },
+        ...(deptFilterCond ? deptFilterCond.$or : [])
       ];
     }
     // Super Admin sees all
@@ -2409,10 +2659,14 @@ export const addTaskComment = async (req: Request, res: Response) => {
     } else if (isCoAssignee) {
       hasAccess = true;
     } else if (user.role === 'department_admin') {
-      // Check if task is within admin's department
-      const assignedUser = await User.findById(task.assignedTo || task.delegatedTo);
-      if (assignedUser && assignedUser.department === user.department) {
+      // Check if task belongs to admin's department
+      if (user.department && task.department && areDepartmentsEqual(user.department, task.department)) {
         hasAccess = true;
+      } else {
+        const assignedUser = await User.findById(task.assignedTo || task.delegatedTo);
+        if (assignedUser && user.department && areDepartmentsEqual(assignedUser.department, user.department)) {
+          hasAccess = true;
+        }
       }
     }
 
@@ -3098,9 +3352,9 @@ export const requestDeadlineExtension = async (req: Request, res: Response) => {
       } else {
         // Staff requesting on a Super Admin task
         if (task.delegatedTo && task.delegatedTo.toString() === user._id.toString() && task.assignedTo) {
-          // Delegated by Dept Admin: Dept Admin must endorse first
+          // Delegated by Dept Admin: current Dept Admin must endorse first
           stage = 'department_admin';
-          targetReviewerId = task.assignedTo;
+          targetReviewerId = await resolveCurrentDeptAdminReviewerId(task, task.assignedTo);
         } else {
           // Directly assigned to staff by Super Admin without delegation:
           // Escalates directly to Super Admin!
@@ -3109,9 +3363,9 @@ export const requestDeadlineExtension = async (req: Request, res: Response) => {
         }
       }
     } else {
-      // Task created by Department Admin (internal dept task)
+      // Task created by Department Admin (internal dept task) -> notify current Dept Admin
       stage = 'department_admin';
-      targetReviewerId = task.createdBy;
+      targetReviewerId = await resolveCurrentDeptAdminReviewerId(task, task.createdBy);
     }
 
     task.extensionRequest = {
@@ -3239,11 +3493,15 @@ export const reviewDeadlineExtension = async (req: Request, res: Response) => {
       }
 
       if (!isAuthorizedDeptAdmin && user.department) {
-        const reqUser = task.extensionRequest.requestedBy 
-          ? await User.findById(task.extensionRequest.requestedBy) 
-          : null;
-        if (reqUser && reqUser.department && reqUser.department.trim().toLowerCase() === user.department.trim().toLowerCase()) {
+        if (task.department && areDepartmentsEqual(task.department, user.department)) {
           isAuthorizedDeptAdmin = true;
+        } else {
+          const reqUser = task.extensionRequest.requestedBy 
+            ? await User.findById(task.extensionRequest.requestedBy) 
+            : null;
+          if (reqUser && reqUser.department && areDepartmentsEqual(reqUser.department, user.department)) {
+            isAuthorizedDeptAdmin = true;
+          }
         }
       }
 
@@ -3515,14 +3773,14 @@ export const getDeadlineRequests = async (req: Request, res: Response) => {
       const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
       const myStaffIds = myStaffAssignments.map((a: any) => a.staffId);
 
-      // Also include staff in the same department as this Dept Admin
-      const deptStaffUsers = user.department
-        ? await User.find({
-            department: { $regex: new RegExp(`^${user.department.trim()}$`, 'i') },
-            role: 'staff'
-          }).select('_id')
+      // Also include staff in the same department as this Dept Admin (normalized '&' vs 'and')
+      const deptUsersAll = user.department
+        ? await User.find({ role: 'staff', department: { $nin: [null, ''] } }).select('_id department').lean()
         : [];
-      const deptStaffIds = deptStaffUsers.map((u: any) => u._id);
+      const deptStaffIds = (deptUsersAll as any[])
+        .filter((u) => areDepartmentsEqual(u.department, user.department))
+        .map((u) => u._id);
+      const deptFilterCond = await getDepartmentFilterCondition(user.department);
 
       const allMyStaffIds = Array.from(new Set([
         ...myStaffIds.map((id: any) => id.toString()),
@@ -3537,7 +3795,8 @@ export const getDeadlineRequests = async (req: Request, res: Response) => {
         { assignedTo: { $in: allMyStaffIds } },
         { delegatedTo: { $in: allMyStaffIds } },
         { coAssignees: { $in: allMyStaffIds } },
-        { 'extensionRequest.requestedBy': { $in: allMyStaffIds } }
+        { 'extensionRequest.requestedBy': { $in: allMyStaffIds } },
+        ...(deptFilterCond ? deptFilterCond.$or : [])
       ];
     }
 
@@ -3656,11 +3915,12 @@ export const directExtendDeadline = async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: 'Task not found' });
     }
 
-    // Only Super Admin or the task's creator (Dept Admin) can directly extend deadline
+    // Only Super Admin, the task's creator, or the current Dept Admin for an internal dept task can directly extend deadline
     const isSuperAdmin = user.role === 'super_admin';
     const isCreator = task.createdBy.toString() === user._id.toString();
+    const canManageInternal = !isSuperAdmin && !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
 
-    if (!isSuperAdmin && !isCreator) {
+    if (!isSuperAdmin && !isCreator && !canManageInternal) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden. Only Super Admin or the Task Creator can directly extend the deadline.'
@@ -3794,8 +4054,9 @@ export const holdTask = async (req: Request, res: Response) => {
     const isCreator =
       creatorId === user._id.toString() ||
       Boolean((task.createdBy as any)?.universityId && (task.createdBy as any).universityId === user.universityId);
+    const canManageInternal = !isSuperAdmin && !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
 
-    if (!isSuperAdmin && !isCreator) {
+    if (!isSuperAdmin && !isCreator && !canManageInternal) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden. Only the task creator or a Super Administrator can place this task On Hold.'
@@ -3901,8 +4162,9 @@ export const resumeTask = async (req: Request, res: Response) => {
     const isCreator =
       creatorId === user._id.toString() ||
       Boolean((task.createdBy as any)?.universityId && (task.createdBy as any).universityId === user.universityId);
+    const canManageInternal = !isSuperAdmin && !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
 
-    if (!isSuperAdmin && !isCreator) {
+    if (!isSuperAdmin && !isCreator && !canManageInternal) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden. Only the task creator or a Super Administrator can resume this task.'

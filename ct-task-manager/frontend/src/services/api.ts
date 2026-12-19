@@ -326,6 +326,9 @@ export interface Task {
   mailNotificationsPaused?: boolean;
   isSubtask?: boolean;
   workflowType?: string;
+  department?: string | null;
+  handedOverFrom?: any;
+  handedOverAt?: string | null;
   reviewStage?: string;
   currentReviewer?: any;
   reviewRequestedBy?: any;
@@ -822,22 +825,63 @@ export const api = {
   /**
    * Update user role.
    */
-  updateUserRole: async (id: string, role: string, department?: string): Promise<{ success: boolean; message: string; data: { user: User } }> => {
+  updateUserRole: async (
+    id: string,
+    role: string,
+    department?: string,
+    transferDirectPending: boolean = true
+  ): Promise<{ success: boolean; message: string; data: { user: User; handoff?: any } }> => {
     return fetchWithAuth(`/api/users/${id}/role`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ role, department }),
+      body: JSON.stringify({ role, department, transferDirectPending }),
     });
   },
 
   /**
-   * Change department admin smoothly, transferring active team and setting former admin to unassigned staff.
+   * Preview team, active tasks, pending reviews, and historical records impacted by changing a department's admin.
    */
-  changeDepartmentAdmin: async (newAdminId: string, department?: string): Promise<{ success: boolean; message: string; data: { newAdmin: User; previousAdmin: User | null; transferredCount: number } }> => {
+  getDepartmentAdminHandoffPreview: async (
+    department: string,
+    newAdminId?: string
+  ): Promise<{
+    success: boolean;
+    data: {
+      department: string;
+      existingAdmin: {
+        id: string;
+        name: string;
+        universityId: string;
+        department: string | null;
+        baseDepartment: string | null;
+        isCrossDeptBase: boolean;
+      } | null;
+      staffToTransferCount: number;
+      activeAssignedCount: number;
+      delegatedAssignedCount: number;
+      directPendingSelfCount: number;
+      pendingReviewsCount: number;
+      historicalDeptTasksCount: number;
+      orphanedReviewsCount: number;
+    };
+  }> => {
+    const query = new URLSearchParams({ department });
+    if (newAdminId) query.set('newAdminId', newAdminId);
+    return fetchWithAuth(`/api/users/department-admin-handoff-preview?${query.toString()}`);
+  },
+
+  /**
+   * Change department admin smoothly, transferring active team, active tasks, pending reviews, and setting former admin to unassigned staff.
+   */
+  changeDepartmentAdmin: async (
+    newAdminId: string,
+    department?: string,
+    transferDirectPending: boolean = true
+  ): Promise<{ success: boolean; message: string; data: { newAdmin: User; previousAdmin: User | null; transferredCount: number; handoff?: any } }> => {
     return fetchWithAuth('/api/users/change-department-admin', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ newAdminId, department }),
+      body: JSON.stringify({ newAdminId, department, transferDirectPending }),
     });
   },
 
@@ -961,6 +1005,20 @@ export const api = {
     if (params.overdue) query.set('overdue', params.overdue);
 
     return fetchWithAuth(`/api/tasks?${query.toString()}`, params.signal ? { signal: params.signal } : {});
+  },
+
+  getDeptDashboardStats: async (): Promise<{
+    success: boolean;
+    data: {
+      totalTasks: number;
+      completedTasks: number;
+      completionRate: number;
+      activeTasks: number;
+      highPriorityTasks: number;
+      pendingReviewTasks: number;
+    };
+  }> => {
+    return fetchWithAuth('/api/tasks/dept-dashboard-stats');
   },
 
   getSuperAdminDashboardStats: async (): Promise<{

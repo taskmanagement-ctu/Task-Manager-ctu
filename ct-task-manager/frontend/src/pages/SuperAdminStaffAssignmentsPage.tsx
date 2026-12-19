@@ -4,6 +4,7 @@ import './SuperAdminStaffAssignmentsPage.css';
 import { Building, ShieldCheck, Mail, Phone, Search, Filter, X, Users, Shield, AlertTriangle, MoreVertical, Globe } from 'lucide-react';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import { exportStaffAssignments } from '../utils/generalExport';
+import { areDepartmentsEqual } from '../utils/normalization';
 
 const SuperAdminStaffAssignmentsPage: React.FC = () => {
   const [staff, setStaff] = useState<User[]>([]);
@@ -78,6 +79,26 @@ const SuperAdminStaffAssignmentsPage: React.FC = () => {
   const [departmentName, setDepartmentName] = useState('');
   const [departments, setDepartments] = useState<Department[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [transferDirectPending, setTransferDirectPending] = useState(true);
+  const [handoffPreview, setHandoffPreview] = useState<{
+    department: string;
+    existingAdmin: {
+      id: string;
+      name: string;
+      universityId: string;
+      department: string | null;
+      baseDepartment: string | null;
+      isCrossDeptBase: boolean;
+    } | null;
+    staffToTransferCount: number;
+    activeAssignedCount: number;
+    delegatedAssignedCount: number;
+    directPendingSelfCount: number;
+    pendingReviewsCount: number;
+    historicalDeptTasksCount: number;
+    orphanedReviewsCount: number;
+  } | null>(null);
+  const [handoffPreviewLoading, setHandoffPreviewLoading] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   const handleExportAssignments = async (format: 'excel' | 'pdf' | 'csv') => {
@@ -209,17 +230,45 @@ const SuperAdminStaffAssignmentsPage: React.FC = () => {
   // Check if chosen department already has an existing admin
   const existingDeptAdmin = useMemo(() => {
     if (!departmentName || !departmentName.trim()) return null;
-    const deptLower = departmentName.trim().toLowerCase();
     return (
       staff.find(
         (s) =>
           s.role === 'department_admin' &&
           s.department &&
-          s.department.trim().toLowerCase() === deptLower &&
+          areDepartmentsEqual(s.department, departmentName) &&
           s.id !== selectedStaff?.id
       ) || null
     );
   }, [departmentName, staff, selectedStaff]);
+
+  useEffect(() => {
+    if (!showPromoteModal || !selectedStaff || !departmentName.trim()) {
+      setHandoffPreview(null);
+      setHandoffPreviewLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    setHandoffPreviewLoading(true);
+    setTransferDirectPending(true);
+    api
+      .getDepartmentAdminHandoffPreview(departmentName.trim(), selectedStaff.id)
+      .then((res) => {
+        if (!cancelled && res.success) {
+          setHandoffPreview(res.data);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setHandoffPreview(null);
+      })
+      .finally(() => {
+        if (!cancelled) setHandoffPreviewLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [showPromoteModal, selectedStaff, departmentName]);
 
   const handlePromoteSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -227,13 +276,20 @@ const SuperAdminStaffAssignmentsPage: React.FC = () => {
 
     try {
       setIsSubmitting(true);
-      const res = await api.updateUserRole(selectedStaff.id, 'department_admin', departmentName.trim());
+      const res = await api.updateUserRole(
+        selectedStaff.id,
+        'department_admin',
+        departmentName.trim(),
+        transferDirectPending
+      );
       if (res.message) {
         alert(res.message);
       }
       setShowPromoteModal(false);
       setDepartmentName('');
       setSelectedStaff(null);
+      setHandoffPreview(null);
+      setTransferDirectPending(true);
       fetchStaff();
       fetchAssignments();
     } catch (err: any) {
@@ -712,23 +768,63 @@ const SuperAdminStaffAssignmentsPage: React.FC = () => {
                 </select>
               </div>
 
-              {/* Warning card when an admin already exists for the chosen department */}
+              {/* Warning card & handoff summary when an admin already exists or orphaned tasks exist */}
               {existingDeptAdmin && (
                 <div className="saa-existing-admin-card">
                   <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.75rem' }}>
                     <AlertTriangle size={22} style={{ color: '#d97706', flexShrink: 0, marginTop: '2px' }} />
-                    <div>
+                    <div style={{ flex: 1 }}>
                       <div style={{ fontWeight: 700, fontSize: '0.95rem', color: '#92400e', marginBottom: '0.35rem' }}>
                         Admin Already Exists for this Department
                       </div>
                       <p style={{ fontSize: '0.85rem', color: '#78350f', margin: '0 0 0.6rem 0', lineHeight: 1.45 }}>
                         <strong>{existingDeptAdmin.name}</strong> (ID: {existingDeptAdmin.universityId}) is currently the Department Admin for <strong>{existingDeptAdmin.department}</strong>.
                       </p>
-                      <div style={{ fontSize: '0.82rem', color: '#92400e', background: '#fef3c7', padding: '0.6rem 0.75rem', borderRadius: '6px', border: '1px solid #fde68a', lineHeight: 1.45 }}>
-                        <strong>Are you sure?</strong> If you confirm, <strong>{existingDeptAdmin.name}</strong> will be removed as Department Admin and will become unassigned staff. <strong>{selectedStaff.name}</strong> will become the new Department Admin, and the existing team will remain intact under {selectedStaff.name}.
+
+                      {handoffPreviewLoading ? (
+                        <div style={{ fontSize: '0.8rem', color: '#92400e', marginBottom: '0.6rem' }}>
+                          Calculating tasks and team to hand over...
+                        </div>
+                      ) : handoffPreview ? (
+                        <div style={{ fontSize: '0.81rem', color: '#78350f', background: '#fffbeb', padding: '0.6rem 0.75rem', borderRadius: '6px', border: '1px solid #fde68a', marginBottom: '0.6rem', lineHeight: 1.55 }}>
+                          <div style={{ fontWeight: 700, color: '#92400e', marginBottom: '0.25rem' }}>Handover Summary:</div>
+                          <div>• <strong>{handoffPreview.staffToTransferCount}</strong> active staff member(s) will move under {selectedStaff.name}.</div>
+                          <div>• <strong>{handoffPreview.pendingReviewsCount}</strong> pending review(s) will transfer for approval.</div>
+                          <div>• <strong>{handoffPreview.delegatedAssignedCount}</strong> delegated active task(s) will move oversight to {selectedStaff.name}.</div>
+                          <div>• <strong>{handoffPreview.historicalDeptTasksCount}</strong> completed/approved task(s) stay visible as read-only history (original credit &amp; creator preserved).</div>
+                          {handoffPreview.existingAdmin?.isCrossDeptBase && (
+                            <div style={{ marginTop: '0.35rem', color: '#b45309', fontWeight: 600 }}>
+                              Note: {existingDeptAdmin.name}&apos;s base department is {handoffPreview.existingAdmin.baseDepartment}.
+                            </div>
+                          )}
+                          {handoffPreview.directPendingSelfCount > 0 && (
+                            <label style={{ display: 'flex', alignItems: 'flex-start', gap: '0.45rem', marginTop: '0.55rem', cursor: 'pointer', fontWeight: 600, color: '#92400e' }}>
+                              <input
+                                type="checkbox"
+                                checked={transferDirectPending}
+                                onChange={(e) => setTransferDirectPending(e.target.checked)}
+                                style={{ marginTop: '2px' }}
+                              />
+                              <span>
+                                Also transfer <strong>{handoffPreview.directPendingSelfCount}</strong> pending task(s) assigned directly to {existingDeptAdmin.name}
+                              </span>
+                            </label>
+                          )}
+                        </div>
+                      ) : null}
+
+                      <div style={{ fontSize: '0.8rem', color: '#92400e', background: '#fef3c7', padding: '0.55rem 0.7rem', borderRadius: '6px', border: '1px solid #fde68a', lineHeight: 1.45 }}>
+                        <strong>{existingDeptAdmin.name}</strong> will revert to unassigned staff. Original <code>createdBy</code>, ratings, and completed task history will remain intact.
                       </div>
                     </div>
                   </div>
+                </div>
+              )}
+
+              {!existingDeptAdmin && departmentName && handoffPreview && (handoffPreview.historicalDeptTasksCount > 0 || handoffPreview.orphanedReviewsCount > 0) && (
+                <div style={{ fontSize: '0.82rem', color: '#1e3a8a', background: '#eff6ff', padding: '0.65rem 0.8rem', borderRadius: '8px', border: '1px solid #bfdbfe', marginBottom: '1rem', lineHeight: 1.5 }}>
+                  <strong>Department Continuity:</strong> {handoffPreview.historicalDeptTasksCount} historical task(s) will be visible as read-only history
+                  {handoffPreview.orphanedReviewsCount > 0 ? `, and ${handoffPreview.orphanedReviewsCount} pending review(s) will be assigned to ${selectedStaff.name}.` : '.'}
                 </div>
               )}
 

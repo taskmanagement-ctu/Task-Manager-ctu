@@ -137,6 +137,21 @@ export const updateDepartment = async (req: Request, res: Response) => {
       } catch (err) {
         console.error('Error cascading department name to VerifiedUser:', err);
       }
+      try {
+        const Task = require('../models/Task').default;
+        const deptTasks = await Task.find({ department: { $ne: null } }).select('_id department');
+        const matchingTaskIds = deptTasks
+          .filter((t: any) => areDepartmentsEqual(t.department, oldName))
+          .map((t: any) => t._id);
+        if (matchingTaskIds.length > 0) {
+          await Task.updateMany(
+            { _id: { $in: matchingTaskIds } },
+            { $set: { department: newName } }
+          );
+        }
+      } catch (err) {
+        console.error('Error cascading department name to Task:', err);
+      }
     }
 
     res.json({

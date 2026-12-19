@@ -19,6 +19,14 @@ const AdminPage: React.FC = () => {
   const { currentUser: user } = useAuth();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [team, setTeam] = useState<any[]>([]);
+  const [stats, setStats] = useState<{
+    totalTasks: number;
+    completedTasks: number;
+    completionRate: number;
+    activeTasks: number;
+    highPriorityTasks: number;
+    pendingReviewTasks: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [selectedTask, setSelectedTask] = useState<any>(null);
   const [chatTask, setChatTask] = useState<any | null>(null);
@@ -28,15 +36,16 @@ const AdminPage: React.FC = () => {
     try {
       if (!user) return;
       const adminId = user.id || (user as any)._id || '';
-      const [tasksRes, teamRes] = await Promise.all([
-        api.getTasks({}),
-        adminId ? api.getAdminAssignments(adminId) : Promise.resolve({ success: true, data: { assignments: [] } })
+      const [tasksRes, teamRes, statsRes] = await Promise.all([
+        api.getTasks({ limit: 20 }),
+        adminId ? api.getAdminAssignments(adminId) : Promise.resolve({ success: true, data: { assignments: [] } }),
+        api.getDeptDashboardStats().catch(() => null),
       ]);
       
-      // Filter tasks that belong to the department
-      // For now, if the user is dept admin, they created them or assigned them.
-      // The backend might already filter them, but let's be safe if it doesn't.
       setTasks(tasksRes.data.tasks || []);
+      if (statsRes?.success && statsRes.data) {
+        setStats(statsRes.data);
+      }
       
       const assignments = teamRes.data?.assignments || [];
       // Map assignments to staff users
@@ -67,15 +76,18 @@ const AdminPage: React.FC = () => {
     });
   }, [tasks]);
 
-  // Calculate real stats
-  const totalTasks = tasks.length;
-  const completedTasks = tasks.filter(t => t.status === 'completed' || t.status === 'approved').length;
-  const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
-  
-  const activeTasks = tasks.filter(t => t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold');
-  const highPriorityTasks = activeTasks.filter(t => calculateUrgency(t) === 'RED' || calculateUrgency(t) === 'OVERDUE');
-  const pendingReviewTasks = tasks.filter(t => t.status === 'submitted_for_review' && t.reviewStage === 'department_admin');
-  const highPriorityPct = activeTasks.length > 0 ? (highPriorityTasks.length / activeTasks.length) * 100 : 0;
+  // Calculate real stats (use backend full-department aggregates when available)
+  const fallbackTotal = tasks.length;
+  const fallbackCompleted = tasks.filter(t => t.status === 'completed' || t.status === 'approved').length;
+  const fallbackActive = tasks.filter(t => t.status !== 'completed' && t.status !== 'approved' && t.status !== 'on_hold');
+  const fallbackHighPriority = fallbackActive.filter(t => calculateUrgency(t) === 'RED' || calculateUrgency(t) === 'OVERDUE');
+  const fallbackPendingReview = tasks.filter(t => t.status === 'submitted_for_review' && t.reviewStage === 'department_admin');
+
+  const completionRate = stats ? stats.completionRate : (fallbackTotal > 0 ? Math.round((fallbackCompleted / fallbackTotal) * 100) : 0);
+  const activeTaskCount = stats ? stats.activeTasks : fallbackActive.length;
+  const highPriorityCount = stats ? stats.highPriorityTasks : fallbackHighPriority.length;
+  const pendingReviewCount = stats ? stats.pendingReviewTasks : fallbackPendingReview.length;
+  const highPriorityPct = activeTaskCount > 0 ? (highPriorityCount / activeTaskCount) * 100 : 0;
   
   return (
     <div className="admin-dashboard">
@@ -100,14 +112,14 @@ const AdminPage: React.FC = () => {
           <div className="admin-widget">
             <div className="admin-widget-header">
               <div className="admin-widget-title">Active Tasks</div>
-              <AlertCircle className="admin-widget-icon" size={20} color={highPriorityTasks.length > 0 ? "#ef4444" : "#3b82f6"} />
+              <AlertCircle className="admin-widget-icon" size={20} color={highPriorityCount > 0 ? "#ef4444" : "#3b82f6"} />
             </div>
             <div className="admin-widget-value">
-              {activeTasks.length}
+              {activeTaskCount}
             </div>
-            <div className="admin-widget-sub">{highPriorityTasks.length} High Priority</div>
+            <div className="admin-widget-sub">{highPriorityCount} High Priority</div>
             <div className="admin-widget-bars">
-              {highPriorityTasks.length > 0 && <div className="admin-widget-bar" style={{ background: '#ef4444', width: `${highPriorityPct}%` }}></div>}
+              {highPriorityCount > 0 && <div className="admin-widget-bar" style={{ background: '#ef4444', width: `${highPriorityPct}%` }}></div>}
               <div className="admin-widget-bar" style={{ background: '#3b82f6', flex: 1 }}></div>
             </div>
           </div>
@@ -120,10 +132,10 @@ const AdminPage: React.FC = () => {
           >
             <div className="admin-widget-header">
               <div className="admin-widget-title">Awaiting Review</div>
-              <Activity className="admin-widget-icon" size={20} color={pendingReviewTasks.length > 0 ? "#f59e0b" : "#64748b"} />
+              <Activity className="admin-widget-icon" size={20} color={pendingReviewCount > 0 ? "#f59e0b" : "#64748b"} />
             </div>
             <div className="admin-widget-value">
-              {pendingReviewTasks.length}
+              {pendingReviewCount}
             </div>
             <div className="admin-widget-sub" style={{ color: '#2563eb', fontWeight: 600 }}>
               Need your approval &rarr;

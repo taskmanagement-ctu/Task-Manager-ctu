@@ -26,6 +26,12 @@ import {
   sendCrossDeptTaskPermissionRevokedEmail,
 } from '../services/emailService';
 import { encryptCredential, decryptCredential } from '../utils/credentialVault';
+import {
+  findExistingDeptAdminForReplacement,
+  getDepartmentAdminHandoffPreview,
+  resolveCanonicalDepartmentName,
+  transferDepartmentAdminOwnership,
+} from '../services/departmentAdminHandoff';
 
 // GET /api/users
 export const getUsers = async (req: Request, res: Response) => {
@@ -285,7 +291,8 @@ export const getUserById = async (req: Request, res: Response) => {
 // PATCH /api/users/:id/role
 export const updateUserRole = async (req: Request, res: Response) => {
   try {
-    const { role, department } = req.body;
+    const { role, department, transferDirectPending } = req.body;
+    const shouldTransferDirectPending = transferDirectPending !== false;
     const userId = req.params.id;
     const operator = (req as any).user;
 
@@ -394,48 +401,49 @@ export const updateUserRole = async (req: Request, res: Response) => {
 
     // Update department if provided or infer from previous admin if promoting to department_admin
     if (department !== undefined && department !== null && String(department).trim() !== '') {
-      userToUpdate.department = String(department).trim();
+      const canonical = await resolveCanonicalDepartmentName(String(department).trim());
+      userToUpdate.department = canonical || String(department).trim();
     } else if (role === 'department_admin' && !userToUpdate.department && previousAdminFromAssignment?.department) {
-      userToUpdate.department = previousAdminFromAssignment.department;
+      const canonical = await resolveCanonicalDepartmentName(previousAdminFromAssignment.department);
+      userToUpdate.department = canonical || previousAdminFromAssignment.department;
     }
     
     await userToUpdate.save();
 
     let existingAdmin: any = null;
+    let handoffSummary: any = null;
 
-    // Handle Single Admin Per Department rule and Team Transfer
+    // Handle Single Admin Per Department rule, Team Transfer, and Audit-Safe Active Task Handoff
     if (role === 'department_admin') {
       const targetDept = userToUpdate.department;
 
       if (targetDept) {
-        existingAdmin = await User.findOne({
-          role: 'department_admin',
-          department: { $regex: new RegExp(`^${targetDept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
-          _id: { $ne: userToUpdate._id }
-        });
+        existingAdmin = await findExistingDeptAdminForReplacement(targetDept, userToUpdate._id);
       }
 
       if (!existingAdmin && previousAdminFromAssignment && previousAdminFromAssignment.role === 'department_admin' && previousAdminFromAssignment._id.toString() !== userToUpdate._id.toString()) {
         existingAdmin = previousAdminFromAssignment;
       }
 
-      if (existingAdmin) {
-        // Demote existing admin to staff and revert to their base department
-        existingAdmin.role = 'staff';
-        if (existingAdmin.canCreateSuperAdminTasks) {
-          existingAdmin.canCreateSuperAdminTasks = false;
-        }
-        const targetBase = existingAdmin.baseDepartment ||
-          (await VerifiedUser.findOne({ universityId: existingAdmin.universityId }))?.department ||
-          existingAdmin.department;
-        if (targetBase) {
-          existingAdmin.department = targetBase;
-          if (!existingAdmin.baseDepartment) {
-            existingAdmin.baseDepartment = targetBase;
-          }
-        }
-        await existingAdmin.save();
+      const resolvedTargetDept = targetDept || existingAdmin?.department || null;
 
+      if (resolvedTargetDept) {
+        handoffSummary = await transferDepartmentAdminOwnership({
+          oldAdmin: existingAdmin,
+          newAdmin: userToUpdate,
+          targetDepartment: resolvedTargetDept,
+          actorId: (req as any).user?._id || userToUpdate._id,
+          transferDirectPending: shouldTransferDirectPending,
+        });
+      } else {
+        // Deactivate new admin's own subordinate staff assignment if promoted without a department
+        await StaffAssignment.updateMany(
+          { staffId: userToUpdate._id, isActive: true },
+          { $set: { isActive: false } }
+        );
+      }
+
+      if (existingAdmin) {
         // Send demotion notification to the replaced admin
         sendRoleDemotionEmail(
           existingAdmin.email,
@@ -443,30 +451,6 @@ export const updateUserRole = async (req: Request, res: Response) => {
           existingAdmin.universityId,
           existingAdmin.department
         ).catch((err) => console.error('Error sending demotion email to previous admin:', err));
-
-        // Deactivate new admin's own subordinate staff assignment (cannot report to self)
-        await StaffAssignment.updateMany(
-          { staffId: userToUpdate._id, isActive: true },
-          { $set: { isActive: false } }
-        );
-
-        // Transfer all other active team members from existingAdmin to userToUpdate
-        await StaffAssignment.updateMany(
-          { adminId: existingAdmin._id, staffId: { $ne: userToUpdate._id }, isActive: true },
-          { $set: { adminId: userToUpdate._id, assignedBy: (req as any).user?._id || userToUpdate._id } }
-        );
-
-        // Ensure former admin has NO active staff assignment (former admin becomes UNASSIGNED STAFF in their base department)
-        await StaffAssignment.updateMany(
-          { staffId: existingAdmin._id, isActive: true },
-          { $set: { isActive: false } }
-        );
-      } else {
-        // Deactivate new admin's own subordinate staff assignment if promoted without an existing admin
-        await StaffAssignment.updateMany(
-          { staffId: userToUpdate._id, isActive: true },
-          { $set: { isActive: false } }
-        );
       }
     }
 
@@ -528,13 +512,21 @@ export const updateUserRole = async (req: Request, res: Response) => {
         successMessage = `Successfully appointed ${userToUpdate.name} (${userToUpdate.universityId}) as Super Admin. Primary Super Admin (${PRIMARY_SUPER_ADMIN_ID}) remains active.`;
       }
     } else if (existingAdmin) {
-      successMessage = `Successfully promoted ${userToUpdate.name} to Department Admin. Replaced previous admin ${existingAdmin.name} and transferred team.`;
+      const taskSummaryParts: string[] = [];
+      if (handoffSummary?.transferredStaffCount) taskSummaryParts.push(`${handoffSummary.transferredStaffCount} team member(s)`);
+      if (handoffSummary?.transferredAssignedTasksCount) taskSummaryParts.push(`${handoffSummary.transferredAssignedTasksCount} active task(s)`);
+      if (handoffSummary?.transferredReviewsCount) taskSummaryParts.push(`${handoffSummary.transferredReviewsCount} pending review(s)`);
+      const summaryText = taskSummaryParts.length > 0 ? ` Handed over ${taskSummaryParts.join(', ')}.` : '';
+      successMessage = `Successfully promoted ${userToUpdate.name} to Department Admin. Replaced previous admin ${existingAdmin.name}.${summaryText}`;
     }
 
     return res.status(200).json({
       success: true,
       message: successMessage,
-      data: { user: await User.findById(userId).select('-passwordHash') },
+      data: {
+        user: await User.findById(userId).select('-passwordHash'),
+        handoff: handoffSummary,
+      },
     });
   } catch (error) {
     console.error('Error updating user role:', error);
@@ -1228,10 +1220,34 @@ export const updateUserAdmin = async (req: Request, res: Response) => {
   }
 };
 
+// GET /api/users/department-admin-handoff-preview
+export const previewDepartmentAdminHandoff = async (req: Request, res: Response) => {
+  try {
+    const { department, newAdminId } = req.query;
+    if (!department || !String(department).trim()) {
+      return res.status(400).json({ success: false, message: 'department query parameter is required.' });
+    }
+
+    const preview = await getDepartmentAdminHandoffPreview(
+      String(department).trim(),
+      newAdminId ? String(newAdminId).trim() : undefined
+    );
+
+    return res.status(200).json({
+      success: true,
+      data: preview,
+    });
+  } catch (error: any) {
+    console.error('Error previewing department admin handoff:', error);
+    return res.status(500).json({ success: false, message: error.message || 'Server Error' });
+  }
+};
+
 // POST /api/users/change-department-admin
 export const changeDepartmentAdmin = async (req: Request, res: Response) => {
   try {
-    const { newAdminId, department } = req.body;
+    const { newAdminId, department, transferDirectPending } = req.body;
+    const shouldTransferDirectPending = transferDirectPending !== false;
 
     if (!newAdminId) {
       return res.status(400).json({ success: false, message: 'newAdminId is required.' });
@@ -1253,42 +1269,42 @@ export const changeDepartmentAdmin = async (req: Request, res: Response) => {
       previousAdminFromAssignment = await User.findById(candidateAssignment.adminId);
     }
 
-    // 2. Resolve target department
-    const targetDept = (department && String(department).trim()) ||
+    // 2. Resolve canonical target department
+    const rawTargetDept = (department && String(department).trim()) ||
       (newAdmin.department && String(newAdmin.department).trim()) ||
       (previousAdminFromAssignment?.department && String(previousAdminFromAssignment.department).trim());
 
-    if (!targetDept) {
+    if (!rawTargetDept) {
       return res.status(400).json({ success: false, message: 'Department is required.' });
     }
 
+    const targetDept = (await resolveCanonicalDepartmentName(rawTargetDept)) || rawTargetDept;
+
     // 3. Find current department admin for this department
-    let currentAdmin = await User.findOne({
-      role: 'department_admin',
-      department: { $regex: new RegExp(`^${targetDept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') },
-      _id: { $ne: newAdmin._id }
-    });
+    let currentAdmin = await findExistingDeptAdminForReplacement(targetDept, newAdmin._id);
 
     if (!currentAdmin && previousAdminFromAssignment && previousAdminFromAssignment.role === 'department_admin' && previousAdminFromAssignment._id.toString() !== newAdmin._id.toString()) {
       currentAdmin = previousAdminFromAssignment;
     }
 
-    let transferredCount = 0;
+    // Step A: Promote newAdmin to department_admin (preserve their base department)
+    if (!newAdmin.baseDepartment) {
+      newAdmin.baseDepartment = newAdmin.department || targetDept;
+    }
+    newAdmin.role = 'department_admin';
+    newAdmin.department = targetDept;
+    await newAdmin.save();
+
+    // Step B: Run shared audit-safe handoff (roster, active ownership, pending reviews, dept tagging)
+    const handoffSummary = await transferDepartmentAdminOwnership({
+      oldAdmin: currentAdmin,
+      newAdmin,
+      targetDepartment: targetDept,
+      actorId: (req as any).user?._id || newAdmin._id,
+      transferDirectPending: shouldTransferDirectPending,
+    });
 
     if (currentAdmin) {
-      // Step A: Demote current admin to staff and revert to base department
-      currentAdmin.role = 'staff';
-      const targetBase = currentAdmin.baseDepartment ||
-        (await VerifiedUser.findOne({ universityId: currentAdmin.universityId }))?.department ||
-        currentAdmin.department;
-      if (targetBase) {
-        currentAdmin.department = targetBase;
-        if (!currentAdmin.baseDepartment) {
-          currentAdmin.baseDepartment = targetBase;
-        }
-      }
-      await currentAdmin.save();
-
       // Send demotion notification to the replaced admin
       sendRoleDemotionEmail(
         currentAdmin.email,
@@ -1296,40 +1312,7 @@ export const changeDepartmentAdmin = async (req: Request, res: Response) => {
         currentAdmin.universityId,
         currentAdmin.department
       ).catch((err) => console.error('Error sending demotion email to previous admin:', err));
-
-      // Step B: Deactivate new admin's own subordinate staff assignment (cannot report to self)
-      await StaffAssignment.updateMany(
-        { staffId: newAdmin._id, isActive: true },
-        { $set: { isActive: false } }
-      );
-
-      // Step C: Transfer all other active team members from currentAdmin to newAdmin
-      const transferResult = await StaffAssignment.updateMany(
-        { adminId: currentAdmin._id, staffId: { $ne: newAdmin._id }, isActive: true },
-        { $set: { adminId: newAdmin._id, assignedBy: (req as any).user?._id || newAdmin._id } }
-      );
-      transferredCount = transferResult.modifiedCount;
-
-      // Step D: Ensure currentAdmin has NO staff assignment (former admin becomes UNASSIGNED STAFF in their base department)
-      await StaffAssignment.updateMany(
-        { staffId: currentAdmin._id, isActive: true },
-        { $set: { isActive: false } }
-      );
-    } else {
-      // If no active admin was found, still deactivate new admin's subordinate assignment if any
-      await StaffAssignment.updateMany(
-        { staffId: newAdmin._id, isActive: true },
-        { $set: { isActive: false } }
-      );
     }
-
-    // Step E: Promote newAdmin to department_admin (preserve their base department)
-    if (!newAdmin.baseDepartment) {
-      newAdmin.baseDepartment = newAdmin.department || targetDept;
-    }
-    newAdmin.role = 'department_admin';
-    newAdmin.department = targetDept;
-    await newAdmin.save();
 
     // Send promotion notification to the new department admin
     sendRolePromotionEmail(
@@ -1341,14 +1324,16 @@ export const changeDepartmentAdmin = async (req: Request, res: Response) => {
     ).catch((err) => console.error('Error sending promotion email to new admin:', err));
 
     const previousAdminName = currentAdmin ? currentAdmin.name : 'Previous admin';
+    const transferredCount = handoffSummary.transferredStaffCount;
 
     return res.status(200).json({
       success: true,
-      message: `Department Admin changed successfully. ${transferredCount} team member(s) transferred to ${newAdmin.name}. ${currentAdmin ? `${previousAdminName} reverted to staff in ${currentAdmin.department}.` : ''}`,
+      message: `Department Admin changed successfully. ${transferredCount} team member(s), ${handoffSummary.transferredAssignedTasksCount} active task(s), and ${handoffSummary.transferredReviewsCount} pending review(s) handed over to ${newAdmin.name}. ${currentAdmin ? `${previousAdminName} reverted to staff in ${currentAdmin.department}.` : ''}`,
       data: {
         newAdmin: await User.findById(newAdmin._id).select('-passwordHash'),
         previousAdmin: currentAdmin ? await User.findById(currentAdmin._id).select('-passwordHash') : null,
         transferredCount,
+        handoff: handoffSummary,
       },
     });
   } catch (error: any) {

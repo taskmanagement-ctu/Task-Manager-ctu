@@ -71,6 +71,9 @@ export interface ITask extends Document {
   isEdited?: boolean;
   editedAt?: Date | null;
   editedBy?: mongoose.Types.ObjectId | null;
+  department?: string | null;
+  handedOverFrom?: mongoose.Types.ObjectId | null;
+  handedOverAt?: Date | null;
   createdAt: Date;
   dueSoonReminderSent?: boolean;
   dueSoonReminderSentAt?: Date | null;
@@ -418,6 +421,21 @@ const taskSchema = new Schema<ITask>(
       type: Schema.Types.ObjectId,
       ref: 'User',
       default: null
+    },
+    department: {
+      type: String,
+      trim: true,
+      default: null,
+      index: true,
+    },
+    handedOverFrom: {
+      type: Schema.Types.ObjectId,
+      ref: 'User',
+      default: null,
+    },
+    handedOverAt: {
+      type: Date,
+      default: null,
     }
   },
   {

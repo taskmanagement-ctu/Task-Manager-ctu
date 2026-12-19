@@ -3,6 +3,7 @@ import { Search, ChevronDown, ChevronUp, Paperclip, FileText, Star, Building2, M
 import { api } from '../services/api';
 import { calculateUrgency, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
+import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import './TaskModal.css';
 
@@ -1110,16 +1111,26 @@ const TaskModal: React.FC<TaskModalProps> = ({
   );
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isCreatorSuperAdmin = Boolean(
+    task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
+  );
+  const isSameDepartment = Boolean(
+    currentUser?.department &&
+    task.department &&
+    areDepartmentsEqual(currentUser.department, task.department)
+  );
+  const isDeptAdminForInternalTask =
+    currentUser?.role === 'department_admin' && !isCreatorSuperAdmin && isSameDepartment;
 
-  // Creator or Super Admin can edit task details until finished (completed or approved)
-  const canEdit = (isCreator || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
+  // Creator, current Dept Admin (for internal department tasks), or Super Admin can edit task details until finished
+  const canEdit = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   
   const canAssign = (currentUser.role === 'super_admin' || currentUser.role === 'department_admin') && 
     task.status !== 'submitted_for_review' && task.status !== 'approved' && task.status !== 'on_hold';
   
   const canDelete = isSuperAdmin || isCreator;
   const isOnHold = task.status === 'on_hold';
-  const canHoldResume = (isCreator || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
+  const canHoldResume = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   // Only the assigned performer can upload, add or delete deliverables, and only while task is in-progress/pending/rejected
   const canManageDeliverables = canPerformStaffActions && ['pending', 'in_progress', 'rejected'].includes(task.status);
   const isWithinGracePeriod = task.status === 'submitted_for_review' && graceTimeRemainingMs > 0;
@@ -1131,7 +1142,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
     : 'ASSIGNEE SUBMISSIONS & WORK PROOFS';
 
   // Deadline extension permissions
-  const canDirectExtend = isSuperAdmin || isCreator;
+  const canDirectExtend = isSuperAdmin || isCreator || isDeptAdminForInternalTask;
   const hasPendingExtension = Boolean(
     task.extensionRequest &&
     task.extensionRequest.requestedDeadline &&
@@ -1139,9 +1150,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
     (task.extensionRequest.status === 'pending' || task.extensionRequest.status === 'endorsed')
   );
   const canRequestExtension = canPerformStaffActions && !hasPendingExtension && !isOnHold && task.status !== 'completed' && task.status !== 'approved';
-  const isCreatorSuperAdmin = Boolean(
-    task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
-  );
 
   const [showDeleteConfirm, setShowDeleteConfirm] = useState<boolean>(false);
   const [showHoldModal, setShowHoldModal] = useState<boolean>(false);
@@ -1292,7 +1300,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
     }
   };
 
-  const canRateOnApproval = currentUser.role === 'super_admin' || (currentUser.role === 'department_admin' && isCreator);
+  const canRateOnApproval = currentUser.role === 'super_admin' || (currentUser.role === 'department_admin' && (isCreator || isDeptAdminForInternalTask));
 
   const canReview = 
     task.status === 'submitted_for_review' && (
@@ -1302,7 +1310,8 @@ const TaskModal: React.FC<TaskModalProps> = ({
         task.currentReviewer === currentUser.id || 
         task.currentReviewer?._id === currentUser.id || 
         task.currentReviewer?._id === currentUser._id ||
-        isCreator
+        isCreator ||
+        isSameDepartment
       ))
     );
 
@@ -1887,9 +1896,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   (task.assignedTo?._id || task.assignedTo) === (currentUser?._id || currentUser?.id) ||
                   (task.delegatedTo?._id || task.delegatedTo) === (currentUser?._id || currentUser?.id) ||
                   Boolean(currentUser?.department && (
-                    (task.department && task.department.trim().toLowerCase() === currentUser.department.trim().toLowerCase()) ||
-                    (task.assignedTo?.department && task.assignedTo.department.trim().toLowerCase() === currentUser.department.trim().toLowerCase()) ||
-                    (task.extensionRequest?.requestedBy?.department && task.extensionRequest.requestedBy.department.trim().toLowerCase() === currentUser.department.trim().toLowerCase())
+                    (task.department && areDepartmentsEqual(task.department, currentUser.department)) ||
+                    (task.assignedTo?.department && areDepartmentsEqual(task.assignedTo.department, currentUser.department)) ||
+                    (task.extensionRequest?.requestedBy?.department && areDepartmentsEqual(task.extensionRequest.requestedBy.department, currentUser.department))
                   ))
                 ) && task.extensionRequest.stage === 'department_admin' && (
                   <div className="tm-ext-banner-actions">
@@ -1974,6 +1983,11 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     <span>ASSIGNED BY</span>
                   </div>
                   <div className="tm-summary-val">{formatName(task.createdBy)}</div>
+                  {task.handedOverFrom && (
+                    <div style={{ fontSize: '0.68rem', color: '#64748b', marginTop: '0.15rem' }}>
+                      Handed over from {formatName(task.handedOverFrom)}
+                    </div>
+                  )}
                 </div>
 
                 {/* Deadline */}
@@ -3202,7 +3216,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       }} 
                       disabled={loading}
                     >
-                      {currentUser.role === 'department_admin' && !isCreator ? 'Approve & Send to Super Admin' : 'Approve'}
+                      {currentUser.role === 'department_admin' && !isCreator && !isDeptAdminForInternalTask ? 'Approve & Send to Super Admin' : 'Approve'}
                     </button>
                     <button 
                       className="btn btn-danger" 
