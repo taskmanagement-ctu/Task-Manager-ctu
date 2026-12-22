@@ -45,7 +45,7 @@
   background-color: #1e293b;
 }
 
-/* Department Admin Segregation Tabs (All / Assigned to Us / Created by Us) */
+/* Department Admin Segregation Tabs (All / Assigned to You / Created by You) */
 .tasks-dept-scope-tabs {
   display: inline-flex;
   align-items: center;

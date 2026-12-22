@@ -688,7 +688,7 @@ const TasksPage: React.FC = () => {
               onClick={() => handleDeptScopeChange('assigned')}
               title="Tasks assigned to you or your department by Super Admin or other departments"
             >
-              <span>Assigned to Us</span>
+              <span>Assigned to You</span>
               {deptScopeCounts && (
                 <span className="tasks-dept-scope-count">{deptScopeCounts.assigned}</span>
               )}
@@ -701,7 +701,7 @@ const TasksPage: React.FC = () => {
               onClick={() => handleDeptScopeChange('created')}
               title="Tasks created by you or your department's previous admins"
             >
-              <span>Created by Us</span>
+              <span>Created by You</span>
               {deptScopeCounts && (
                 <span className="tasks-dept-scope-count">{deptScopeCounts.created}</span>
               )}
