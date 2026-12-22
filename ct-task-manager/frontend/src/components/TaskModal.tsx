@@ -1114,13 +1114,23 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const isCreatorSuperAdmin = Boolean(
     task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
   );
+  const isCrossDeptCreator = Boolean(
+    task.createdBy?.role === 'department_admin' &&
+    task.createdBy?.department &&
+    task.department &&
+    !areDepartmentsEqual(task.createdBy.department, task.department)
+  );
   const isSameDepartment = Boolean(
     currentUser?.department &&
     task.department &&
     areDepartmentsEqual(currentUser.department, task.department)
   );
   const isDeptAdminForInternalTask =
-    currentUser?.role === 'department_admin' && !isCreatorSuperAdmin && isSameDepartment;
+    currentUser?.role === 'department_admin' &&
+    !isCreatorSuperAdmin &&
+    !isCrossDeptCreator &&
+    task.workflowType !== 'super_admin_direct' &&
+    isSameDepartment;
 
   // Creator, current Dept Admin (for internal department tasks), or Super Admin can edit task details until finished
   const canEdit = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
@@ -1300,18 +1310,29 @@ const TaskModal: React.FC<TaskModalProps> = ({
     }
   };
 
-  const canRateOnApproval = currentUser.role === 'super_admin' || (currentUser.role === 'department_admin' && (isCreator || isDeptAdminForInternalTask));
+  const canRateOnApproval =
+    currentUser.role === 'super_admin' ||
+    (currentUser.role === 'department_admin' && (isCreator || isDeptAdminForInternalTask));
 
-  const canReview = 
+  const reviewerIdStr = (task.currentReviewer?._id || task.currentReviewer?.id || (typeof task.currentReviewer === 'string' ? task.currentReviewer : '')).toString();
+  const isAssignedReviewer = Boolean(!reviewerIdStr || reviewerIdStr === (currentUser.id || currentUser._id || '').toString());
+  const isStageOneForward = Boolean(
+    currentUser.role === 'department_admin' &&
+    !isCreator &&
+    ((isCreatorSuperAdmin && task.delegatedTo) || (isCrossDeptCreator && task.delegatedTo))
+  );
+
+  const canReview =
     task.status === 'submitted_for_review' && (
       currentUser.role === 'super_admin' ||
-      (task.reviewStage === 'department_admin' && currentUser.role === 'department_admin' && (
-        !task.currentReviewer || 
-        task.currentReviewer === currentUser.id || 
-        task.currentReviewer?._id === currentUser.id || 
-        task.currentReviewer?._id === currentUser._id ||
-        isCreator ||
-        isSameDepartment
+      (currentUser.role === 'department_admin' && (
+        isCrossDeptCreator
+          ? (task.delegatedTo && !isCreator && task.reviewStage === 'department_admin'
+              ? (isAssignedReviewer || isSameDepartment)
+              : isCreator)
+          : task.reviewStage === 'super_admin'
+          ? Boolean(currentUser.canCreateSuperAdminTasks && isCreator)
+          : (task.reviewStage === 'department_admin' && (isAssignedReviewer || isCreator || isSameDepartment))
       ))
     );
 
@@ -3216,7 +3237,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       }} 
                       disabled={loading}
                     >
-                      {currentUser.role === 'department_admin' && !isCreator && !isDeptAdminForInternalTask ? 'Approve & Send to Super Admin' : 'Approve'}
+                      {isStageOneForward
+                        ? (isCrossDeptCreator ? 'Approve & Send to Creator' : 'Approve & Send to Super Admin')
+                        : 'Approve'}
                     </button>
                     <button 
                       className="btn btn-danger" 

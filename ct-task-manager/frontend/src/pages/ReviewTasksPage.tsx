@@ -26,6 +26,7 @@ import { useAuth } from '../context/AuthContext';
 import TaskModal from '../components/TaskModal';
 import PageSelector from '../components/PageSelector';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
+import { areDepartmentsEqual } from '../utils/normalization';
 import './ReviewTasksPage.css';
 
 // Helpers: File Type and Size
@@ -228,8 +229,13 @@ const ReviewTasksPage: React.FC = () => {
   // Fetch count stats
   const fetchCounts = useCallback(async () => {
     try {
+      const isDeptAdmin = currentUser?.role === 'department_admin';
       const [pendRes, appRes, rejRes] = await Promise.all([
-        api.getTasks({ status: 'submitted_for_review', limit: 1 }),
+        api.getTasks({
+          status: 'submitted_for_review',
+          myReviewsOnly: isDeptAdmin ? 'true' : undefined,
+          limit: 1
+        }),
         api.getTasks({ status: 'approved', limit: 1 }),
         api.getTasks({ status: 'rejected', limit: 1 })
       ]);
@@ -247,7 +253,7 @@ const ReviewTasksPage: React.FC = () => {
     } catch (e) {
       console.error('Failed to load review counts', e);
     }
-  }, []);
+  }, [currentUser?.role]);
 
   // Fetch tasks for the current tab and filters
   const fetchTasks = useCallback(async (
@@ -265,8 +271,11 @@ const ReviewTasksPage: React.FC = () => {
       else if (tab === 'approved') statusParam = 'approved';
       else if (tab === 'rejected') statusParam = 'rejected';
 
+      const isDeptAdminPending = tab === 'pending' && currentUser?.role === 'department_admin';
+
       const res = await api.getTasks({
         status: statusParam,
+        myReviewsOnly: isDeptAdminPending ? 'true' : undefined,
         search: searchTerm || undefined,
         department: dept !== 'All' ? dept : undefined,
         page: pageNum,
@@ -286,7 +295,63 @@ const ReviewTasksPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, search, departmentFilter, page]);
+  }, [activeTab, search, departmentFilter, page, currentUser?.role]);
+
+  const getTaskReviewMeta = useCallback((task: any) => {
+    const myId = (currentUser?.id || currentUser?._id || '').toString();
+    const myRole = currentUser?.role;
+    const creatorId = (task.createdBy?._id || task.createdBy?.id || (typeof task.createdBy === 'string' ? task.createdBy : '')).toString();
+    const reviewerId = (task.currentReviewer?._id || task.currentReviewer?.id || (typeof task.currentReviewer === 'string' ? task.currentReviewer : '')).toString();
+    const isTaskCreator = Boolean(
+      (creatorId && myId && creatorId === myId) ||
+      (task.createdBy?.universityId && currentUser?.universityId && task.createdBy.universityId === currentUser.universityId)
+    );
+    const isCreatorSuperAdmin = Boolean(task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001');
+    const isCrossDeptCreator = Boolean(
+      task.createdBy?.role === 'department_admin' &&
+      task.createdBy?.department &&
+      task.department &&
+      !areDepartmentsEqual(task.createdBy.department, task.department)
+    );
+    const isSameDeptAdmin = Boolean(
+      myRole === 'department_admin' &&
+      currentUser?.department &&
+      task.department &&
+      areDepartmentsEqual(currentUser.department, task.department)
+    );
+
+    if (task.status !== 'submitted_for_review') {
+      return { canReview: false, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+    }
+
+    if (myRole === 'super_admin') {
+      return { canReview: true, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+    }
+
+    if (myRole === 'department_admin') {
+      if (isCrossDeptCreator) {
+        if (task.delegatedTo && !isTaskCreator && task.reviewStage === 'department_admin') {
+          const canStageOne = Boolean((reviewerId && reviewerId === myId) || isSameDeptAdmin);
+          return { canReview: canStageOne, isStageOneForward: canStageOne, isCreatorSuperAdmin, isCrossDeptCreator };
+        }
+        return { canReview: isTaskCreator, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+      }
+
+      if (task.reviewStage === 'super_admin') {
+        const canCreatorOverride = Boolean(currentUser?.canCreateSuperAdminTasks && isTaskCreator);
+        return { canReview: canCreatorOverride, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+      }
+
+      if (task.reviewStage === 'department_admin') {
+        const isAssignedReviewer = Boolean(!reviewerId || (myId && reviewerId === myId));
+        const canReview = Boolean(isAssignedReviewer || isTaskCreator || isSameDeptAdmin);
+        const isStageOneForward = Boolean(isCreatorSuperAdmin && task.delegatedTo && !isTaskCreator);
+        return { canReview, isStageOneForward, isCreatorSuperAdmin, isCrossDeptCreator };
+      }
+    }
+
+    return { canReview: false, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+  }, [currentUser]);
 
   // Load departments if super admin
   useEffect(() => {
@@ -552,6 +617,7 @@ const ReviewTasksPage: React.FC = () => {
           </div>
         ) : (
           tasks.map((task) => {
+            const { canReview: canReviewThisTask, isStageOneForward, isCrossDeptCreator } = getTaskReviewMeta(task);
             const isSharedTask = task.assignmentMode === 'shared' || (Array.isArray(task.coAssignees) && task.coAssignees.length > 1);
             const assignee = isSharedTask
               ? (task.reviewRequestedBy || task.delegatedTo || task.assignedTo)
@@ -620,7 +686,15 @@ const ReviewTasksPage: React.FC = () => {
                       {task.status === 'submitted_for_review' && (
                         <span className="rt-status-pill pending">
                           <Clock size={12} />
-                          <span>Awaiting Your Review</span>
+                          <span>
+                            {canReviewThisTask
+                              ? 'Awaiting Your Review'
+                              : task.reviewStage === 'super_admin'
+                              ? 'Awaiting Super Admin Approval'
+                              : isCrossDeptCreator
+                              ? 'Awaiting Creator Approval'
+                              : 'Awaiting Dept Admin Review'}
+                          </span>
                         </span>
                       )}
                       {task.status === 'approved' && (
@@ -788,7 +862,7 @@ const ReviewTasksPage: React.FC = () => {
                     <span className="rt-btn-label-short">View Task</span>
                   </button>
 
-                  {task.status === 'submitted_for_review' && (
+                  {task.status === 'submitted_for_review' && canReviewThisTask && (
                     <div className="rt-actions-right">
                       <button 
                         type="button" 
@@ -808,17 +882,45 @@ const ReviewTasksPage: React.FC = () => {
                       <button 
                         type="button" 
                         className="rt-btn rt-btn-approve"
-                        onClick={() => {
+                        onClick={async () => {
+                          if (isStageOneForward) {
+                            try {
+                              setError(null);
+                              const res = await api.reviewTask(task._id, 'approved');
+                              if (res.success) {
+                                setSuccessBanner(
+                                  `Task #${task.taskId || task._id.slice(-6)} verified and forwarded to ${isCrossDeptCreator ? 'Task Creator' : 'Super Admin'} for final approval.`
+                                );
+                                setTimeout(() => setSuccessBanner(null), 4000);
+                                window.dispatchEvent(new Event('task-review-updated'));
+                                fetchCounts();
+                                fetchTasks(activeTab, search, departmentFilter, page);
+                              } else {
+                                setError((res as any).message || 'Failed to forward task.');
+                              }
+                            } catch (err: any) {
+                              setError(err?.message || 'Error forwarding task for final review.');
+                            }
+                            return;
+                          }
                           setApprovingTask(task);
                           setApprovalRating(5);
                           setApprovalFeedback('');
                           setApprovalError(null);
                         }}
-                        title="Approve submission, rate work quality, and close task"
+                        title={
+                          isStageOneForward
+                            ? `Verify submission and forward to ${isCrossDeptCreator ? 'Task Creator' : 'Super Admin'} for final approval`
+                            : 'Approve submission, rate work quality, and close task'
+                        }
                       >
                         <CheckCircle2 size={14} />
-                        <span className="rt-btn-label-full">Approve & Rate</span>
-                        <span className="rt-btn-label-short">Approve</span>
+                        <span className="rt-btn-label-full">
+                          {isStageOneForward
+                            ? (isCrossDeptCreator ? 'Approve & Forward' : 'Approve & Send to Super Admin')
+                            : 'Approve & Rate'}
+                        </span>
+                        <span className="rt-btn-label-short">{isStageOneForward ? 'Forward' : 'Approve'}</span>
                       </button>
                     </div>
                   )}

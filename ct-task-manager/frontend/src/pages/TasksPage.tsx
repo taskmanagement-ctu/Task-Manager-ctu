@@ -328,6 +328,9 @@ const TasksPage: React.FC = () => {
       if (user.role === 'staff') {
         const res = await api.getTasks({ limit: 1, status: 'submitted_for_review' });
         setPendingReviewsCount(res.data.pagination.total);
+      } else if (user.role === 'department_admin') {
+        const res = await api.getTasks({ limit: 1, status: 'submitted_for_review', myReviewsOnly: 'true' });
+        setPendingReviewsCount(res.data.pagination.total);
       } else {
         const res = await api.getTasks({ limit: 1, status: 'submitted_for_review', reviewStage: user.role });
         setPendingReviewsCount(res.data.pagination.total);

@@ -87,9 +87,17 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const isCreatorSuperAdmin = Boolean(
     task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
   );
+  const isCrossDeptCreator = Boolean(
+    task.createdBy?.role === 'department_admin' &&
+    task.createdBy?.department &&
+    task.department &&
+    !areDepartmentsEqual(task.createdBy.department, task.department)
+  );
   const isDeptAdminForInternalTask = Boolean(
     currentUser?.role === 'department_admin' &&
     !isCreatorSuperAdmin &&
+    !isCrossDeptCreator &&
+    task.workflowType !== 'super_admin_direct' &&
     currentUser?.department &&
     task.department &&
     areDepartmentsEqual(currentUser.department, task.department)

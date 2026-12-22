@@ -78,7 +78,7 @@ const DeptAdminLayout: React.FC = () => {
       })
       .catch(() => {});
 
-    api.getTasks({ status: 'submitted_for_review', limit: 1 })
+    api.getTasks({ status: 'submitted_for_review', myReviewsOnly: 'true', limit: 1 })
       .then(res => {
         if (res.success && res.data?.pagination?.total !== undefined) {
           setPendingReviewCount(res.data.pagination.total);
