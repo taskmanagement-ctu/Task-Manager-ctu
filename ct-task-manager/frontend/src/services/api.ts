@@ -1153,11 +1153,26 @@ export const api = {
     return fetchWithAuth(`/api/tasks/deadline-requests?${qs.toString()}`);
   },
 
-  assignTask: async (id: string, assignedTo: string | string[] | null, assignmentMode?: 'individual' | 'shared'): Promise<{ success: boolean; message: string; data: any }> => {
+  assignTask: async (
+    id: string,
+    assignedTo: string | string[] | null,
+    assignmentMode?: 'individual' | 'shared',
+    options?: {
+      action?: 'replace' | 'add_collaborative' | 'update_collaborators';
+      collaborativeAcknowledged?: boolean;
+    }
+  ): Promise<{ success: boolean; message: string; data: any }> => {
     return fetchWithAuth(`/api/tasks/${id}/assign`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ assignedTo, assignmentMode }),
+      body: JSON.stringify({
+        assignedTo,
+        assignmentMode,
+        ...(options?.action ? { action: options.action } : {}),
+        ...(options?.collaborativeAcknowledged !== undefined
+          ? { collaborativeAcknowledged: options.collaborativeAcknowledged }
+          : {}),
+      }),
     });
   },
 

@@ -544,19 +544,22 @@ const TaskModal: React.FC<TaskModalProps> = ({
     priority: task.priority || ''
   });
 
-  // Assign mode
+  // Assign / Collaborative Manage mode
   const [isAssigning, setIsAssigning] = useState(false);
+  const [assignMode, setAssignMode] = useState<'replace' | 'collaborate'>('replace');
   const [assignTarget, setAssignTarget] = useState(task.delegatedTo ? (task.delegatedTo._id || task.delegatedTo.id) : (task.assignedTo ? (task.assignedTo._id || task.assignedTo.id) : ''));
+  const [keptExistingIds, setKeptExistingIds] = useState<string[]>([]);
+  const [selectedNewCollabIds, setSelectedNewCollabIds] = useState<string[]>([]);
+  const [collaborativeAck, setCollaborativeAck] = useState(false);
+  const [assignModalError, setAssignModalError] = useState('');
   const [fetchedAssignees, setFetchedAssignees] = useState<any[]>([]);
   const effectiveAssignees = availableAssignees.length > 0 ? availableAssignees : fetchedAssignees;
   
-  // Custom Assign Dropdown State (Main Task)
-  const [isAssignDropdownOpen, setIsAssignDropdownOpen] = useState(false);
+  // Custom Assign Filter State (Main Task)
   const [assignSearchQuery, setAssignSearchQuery] = useState('');
   const [assignRoleFilter, setAssignRoleFilter] = useState<'all' | 'staff' | 'department_admin'>('all');
   const [assignDeptFilter, setAssignDeptFilter] = useState<string>('all');
   const [departmentList, setDepartmentList] = useState<string[]>([]);
-  const assignDropdownRef = useRef<HTMLDivElement>(null);
 
   // Stable keys for dependencies to avoid infinite loops from re-created array references
   const deptPropKey = Array.isArray(departments)
@@ -635,16 +638,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
     return () => { isMounted = false; };
   }, [deptPropKey, assigneesDeptKey, currentUserRole]);
 
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (assignDropdownRef.current && !assignDropdownRef.current.contains(event.target as Node)) {
-        setIsAssignDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
-
   const getFilteredAssignees = (query: string, role: string, dept: string = 'all') => {
     return effectiveAssignees.filter(a => {
       // Role filter
@@ -653,7 +646,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
       if (role !== 'all' && role !== 'department_admin' && role !== 'staff' && a.role !== role) return false;
 
       // Department filter
-      if (currentUser?.role === 'super_admin' && dept !== 'all') {
+      if ((currentUser?.role === 'super_admin' || currentUser?.canCreateSuperAdminTasks) && dept !== 'all') {
         if (!a.department || a.department.trim().toLowerCase() !== dept.trim().toLowerCase()) {
           return false;
         }
@@ -999,6 +992,11 @@ const TaskModal: React.FC<TaskModalProps> = ({
     setTask(initialTask);
     setIsEditing(initialEditMode || false);
     setIsAssigning(false);
+    setAssignMode('replace');
+    setKeptExistingIds([]);
+    setSelectedNewCollabIds([]);
+    setCollaborativeAck(false);
+    setAssignModalError('');
     setIsRejecting(false);
     setRejectionReason('');
     setIsApproving(false);
@@ -1407,20 +1405,111 @@ const TaskModal: React.FC<TaskModalProps> = ({
     }
   };
 
+  const getCurrentTaskMembers = (t: any = task) => {
+    const map = new Map<string, any>();
+    const pushMember = (obj: any, tag?: string) => {
+      if (!obj) return;
+      const id = (obj._id || obj.id || obj)?.toString();
+      if (!id) return;
+      if (!map.has(id)) {
+        const userObj = typeof obj === 'object' ? obj : effectiveAssignees.find(a => (a._id || a.id) === id) || { _id: id, name: 'Assigned User' };
+        map.set(id, { ...userObj, _id: id, _roleHint: tag });
+      }
+    };
+    if (Array.isArray(t?.coAssignees) && t.coAssignees.length > 0) {
+      t.coAssignees.forEach((ca: any) => pushMember(ca));
+    }
+    if (t?.delegatedTo) pushMember(t.delegatedTo, 'Delegated');
+    if (t?.assignedTo && (!t?.delegatedTo || t?.assignmentMode === 'shared' || map.size > 0)) {
+      pushMember(t.assignedTo, t?.delegatedTo ? 'Lead' : undefined);
+    }
+    return Array.from(map.values());
+  };
+
+  const openAssignModal = (initialMode: 'replace' | 'collaborate' = 'replace') => {
+    const members = getCurrentTaskMembers(task);
+    const memberIds = members.map((m) => m._id);
+    setKeptExistingIds(memberIds);
+    setSelectedNewCollabIds([]);
+    setCollaborativeAck(false);
+    setAssignModalError('');
+    setAssignSearchQuery('');
+    setAssignDeptFilter('all');
+    setAssignRoleFilter('all');
+    setAssignTarget(
+      task.delegatedTo
+        ? (task.delegatedTo._id || task.delegatedTo.id)
+        : (task.assignedTo ? (task.assignedTo._id || task.assignedTo.id) : '')
+    );
+    setAssignMode(memberIds.length === 0 ? 'replace' : initialMode);
+    setIsAssigning(true);
+  };
+
   const handleAssign = async () => {
-    if (!assignTarget) {
-      setError('Please select an assignee before saving.');
-      setIsAssignDropdownOpen(true);
+    setAssignModalError('');
+    const currentMembers = getCurrentTaskMembers(task);
+    const currentMemberIds = currentMembers.map((m) => m._id);
+
+    if (assignMode === 'replace') {
+      if (!assignTarget) {
+        setAssignModalError('Please select a user to assign this task to.');
+        return;
+      }
+      if (currentMemberIds.length === 1 && currentMemberIds[0] === assignTarget) {
+        setAssignModalError('This user is already the sole assignee on this task.');
+        return;
+      }
+      try {
+        setLoading(true);
+        setError('');
+        await api.assignTask(task._id, assignTarget, 'individual', { action: 'replace' });
+        setIsAssigning(false);
+        refreshTaskData();
+      } catch (err: any) {
+        setAssignModalError(err.message || 'Failed to update assignee.');
+      } finally {
+        setLoading(false);
+      }
       return;
     }
+
+    // Collaborative / team update mode
+    const finalTeamIds = Array.from(new Set([...keptExistingIds, ...selectedNewCollabIds]));
+    const addedIds = selectedNewCollabIds.filter((id) => !currentMemberIds.includes(id));
+    const removedIds = currentMemberIds.filter((id) => !finalTeamIds.includes(id));
+
+    if (finalTeamIds.length === 0) {
+      setAssignModalError('Please keep or select at least one user for this task.');
+      return;
+    }
+    if (addedIds.length === 0 && removedIds.length === 0) {
+      setAssignModalError('Select at least one new collaborator to add, or remove an existing member.');
+      return;
+    }
+    const needsAck = addedIds.length > 0 && finalTeamIds.length > 1;
+    if (needsAck && !collaborativeAck) {
+      setAssignModalError('Please check the confirmation box acknowledging that this task will be collaborative and any member can submit it.');
+      return;
+    }
+
     try {
       setLoading(true);
       setError('');
-      await api.assignTask(task._id, assignTarget);
+      if (removedIds.length === 0 && addedIds.length > 0) {
+        await api.assignTask(task._id, addedIds, 'shared', {
+          action: 'add_collaborative',
+          collaborativeAcknowledged: collaborativeAck,
+        });
+      } else {
+        await api.assignTask(task._id, finalTeamIds, finalTeamIds.length > 1 ? 'shared' : 'individual', {
+          action: 'update_collaborators',
+          collaborativeAcknowledged: needsAck ? collaborativeAck : undefined,
+        });
+      }
       setIsAssigning(false);
       refreshTaskData();
     } catch (err: any) {
-      setError(err.message);
+      setAssignModalError(err.message || 'Failed to update collaborative assignees.');
     } finally {
       setLoading(false);
     }
@@ -2083,10 +2172,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   {canAssign && (
                     <button
                       type="button"
-                      onClick={() => {
-                        setIsAssigning(true);
-                        setIsAssignDropdownOpen(true);
-                      }}
+                      onClick={() => openAssignModal('replace')}
                       style={{
                         backgroundColor: '#dc2626',
                         color: '#ffffff',
@@ -3218,131 +3304,19 @@ const TaskModal: React.FC<TaskModalProps> = ({
                 )}
 
                 {canAssign && (
-                  isAssigning ? (
-                    <div style={{ display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
-                      <div className="tm-assign-wrapper" ref={assignDropdownRef}>
-                        <div 
-                          className={`tm-custom-select ${isAssignDropdownOpen ? 'open' : ''}`}
-                          onClick={() => setIsAssignDropdownOpen(!isAssignDropdownOpen)}
-                        >
-                          {assignTarget ? (
-                            <span>{formatNameString(effectiveAssignees.find(a => a.id === assignTarget || a._id === assignTarget))}</span>
-                          ) : (
-                            <span style={{ color: '#dc2626', fontWeight: 600 }}>Select Assignee...</span>
-                          )}
-                          <ChevronDown size={16} color="#64748b" />
-                        </div>
-                        
-                        {isAssignDropdownOpen && (
-                          <div className="tm-dropdown-menu">
-                            <div className="tm-dropdown-header">
-                              <div className="tm-dropdown-search">
-                                <Search size={14} className="tm-search-icon" />
-                                <input 
-                                  type="text" 
-                                  placeholder="Search users..." 
-                                  value={assignSearchQuery}
-                                  onChange={e => setAssignSearchQuery(e.target.value)}
-                                  onClick={e => e.stopPropagation()}
-                                  autoFocus
-                                />
-                              </div>
-                              {currentUser.role === 'super_admin' && (
-                                <div className="tm-dropdown-filter-controls">
-                                  <div className="tm-dept-filter-wrapper">
-                                    <Building2 size={13} className="tm-dept-filter-icon" />
-                                    <select 
-                                      className="tm-dept-filter-select"
-                                      value={assignDeptFilter}
-                                      onChange={(e) => {
-                                        e.stopPropagation();
-                                        setAssignDeptFilter(e.target.value);
-                                      }}
-                                      onClick={(e) => e.stopPropagation()}
-                                    >
-                                      <option value="all">All Departments ({effectiveAssignees.length})</option>
-                                      {departmentList.map(dept => {
-                                        const count = effectiveAssignees.filter(a => a.department && a.department.toLowerCase() === dept.toLowerCase()).length;
-                                        return (
-                                          <option key={dept} value={dept}>
-                                            {dept} {count > 0 ? `(${count})` : ''}
-                                          </option>
-                                        );
-                                      })}
-                                    </select>
-                                  </div>
-
-                                  <div className="tm-role-filters">
-                                    <button 
-                                      type="button"
-                                      className={`tm-role-filter-btn ${assignRoleFilter === 'all' ? 'active' : ''}`}
-                                      onClick={(e) => { e.stopPropagation(); setAssignRoleFilter('all'); }}
-                                    >All</button>
-                                    <button 
-                                      type="button"
-                                      className={`tm-role-filter-btn ${assignRoleFilter === 'department_admin' ? 'active' : ''}`}
-                                      onClick={(e) => { e.stopPropagation(); setAssignRoleFilter('department_admin'); }}
-                                    >Admins</button>
-                                    <button 
-                                      type="button"
-                                      className={`tm-role-filter-btn ${assignRoleFilter === 'staff' ? 'active' : ''}`}
-                                      onClick={(e) => { e.stopPropagation(); setAssignRoleFilter('staff'); }}
-                                    >Staff</button>
-                                  </div>
-                                </div>
-                              )}
-                            </div>
-                            
-                            <ul className="tm-dropdown-list">
-                              {getFilteredAssignees(assignSearchQuery, assignRoleFilter, assignDeptFilter).length === 0 && (
-                                <li className="tm-dropdown-item empty">No users found</li>
-                              )}
-                              {getFilteredAssignees(assignSearchQuery, assignRoleFilter, assignDeptFilter).map(a => {
-                                const userId = a.id || a._id;
-                                const isSelected = assignTarget === userId;
-                                return (
-                                  <li 
-                                    key={userId} 
-                                    className={`tm-dropdown-item ${isSelected ? 'selected' : ''}`}
-                                    onClick={() => {
-                                      setAssignTarget(userId);
-                                      setIsAssignDropdownOpen(false);
-                                      setAssignSearchQuery('');
-                                    }}
-                                  >
-                                    <div className="tm-assignee-info">
-                                      <div className="tm-assignee-primary">
-                                        <span className="tm-assignee-name">{userId === currentUser.id || userId === currentUser._id ? 'me' : a.name}</span>
-                                        {a.role?.includes('admin') && <span className="tm-role-tag admin">Admin</span>}
-                                        {a.role === 'staff' && <span className="tm-role-tag staff">Staff</span>}
-                                      </div>
-                                      {a.department && (
-                                        <span className="tm-assignee-dept">{a.department}</span>
-                                      )}
-                                    </div>
-                                    <span className="tm-assignee-role">ID: {a.universityId || 'N/A'}</span>
-                                  </li>
-                                );
-                              })}
-                            </ul>
-                          </div>
-                        )}
-                      </div>
-                      <button className="btn btn-primary" onClick={handleAssign} disabled={loading} style={{ whiteSpace: 'nowrap' }}>Save Assignment</button>
-                      <button className="btn btn-secondary" onClick={() => setIsAssigning(false)}>Cancel</button>
-                    </div>
-                  ) : (
-                    <button
-                      className="btn btn-secondary"
-                      onClick={() => {
-                        setIsAssigning(true);
-                        if (isUnassigned) setIsAssignDropdownOpen(true);
-                      }}
-                      style={isUnassigned ? { backgroundColor: '#dc2626', color: '#ffffff', borderColor: '#dc2626', fontWeight: 700 } : undefined}
-                    >
-                      {isUnassigned ? 'Assign Task' : 'Change Assignee'}
-                    </button>
-                  )
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => openAssignModal('replace')}
+                    style={
+                      isUnassigned
+                        ? { backgroundColor: '#dc2626', color: '#ffffff', borderColor: '#dc2626', fontWeight: 700 }
+                        : { display: 'inline-flex', alignItems: 'center', gap: '0.4rem' }
+                    }
+                  >
+                    <Users size={14} />
+                    <span>{isUnassigned ? 'Assign Task' : 'Change / Add Assignee'}</span>
+                  </button>
                 )}
               </div>
 
@@ -3493,6 +3467,549 @@ const TaskModal: React.FC<TaskModalProps> = ({
           </div>
         )}
       </div>
+
+      {/* ─── Modal 0: Change Assignee / Add Collaborators Modal ─── */}
+      {isAssigning && canAssign && (() => {
+        const currentMembers = getCurrentTaskMembers(task);
+        const currentMemberIds = currentMembers.map((m) => m._id);
+        const removedExistingCount = currentMemberIds.filter((id) => !keptExistingIds.includes(id)).length;
+        const addedNewCount = selectedNewCollabIds.filter((id) => !currentMemberIds.includes(id)).length;
+        const finalCollabTotal = new Set([...keptExistingIds, ...selectedNewCollabIds]).size;
+        const requiresCollabAck = assignMode === 'collaborate' && addedNewCount > 0 && finalCollabTotal > 1;
+        const canSubmitAssign =
+          assignMode === 'replace'
+            ? Boolean(assignTarget) && !(currentMemberIds.length === 1 && currentMemberIds[0] === assignTarget)
+            : finalCollabTotal > 0 &&
+              (addedNewCount > 0 || removedExistingCount > 0) &&
+              (!requiresCollabAck || collaborativeAck);
+        const filteredList = getFilteredAssignees(assignSearchQuery, assignRoleFilter, assignDeptFilter);
+        const showAdvancedFilters = currentUser.role === 'super_admin' || Boolean(currentUser.canCreateSuperAdminTasks);
+
+        return (
+          <div className="tm-subtask-modal-overlay" onClick={() => !loading && setIsAssigning(false)}>
+            <div
+              className="tm-dialog-card"
+              style={{ maxWidth: '580px', width: '95%' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="tm-dialog-header">
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.65rem' }}>
+                  <div className="tm-dialog-icon-wrap" style={{ background: '#eef2ff', color: '#4338ca' }}>
+                    <Users size={18} />
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
+                      {isUnassigned ? 'Assign Task' : 'Change or Add Assignee'}
+                    </h3>
+                    <p style={{ margin: 0, fontSize: '0.78rem', color: '#64748b' }}>
+                      Task #{task.taskId || ''} • {task.title}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="tm-dialog-close"
+                  onClick={() => !loading && setIsAssigning(false)}
+                >
+                  &times;
+                </button>
+              </div>
+
+              <div className="tm-dialog-body" style={{ gap: '0.85rem' }}>
+                {/* Segmented Mode Switch */}
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr',
+                    gap: '0.4rem',
+                    background: '#f1f5f9',
+                    padding: '0.3rem',
+                    borderRadius: '10px',
+                    border: '1px solid #e2e8f0',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignMode('replace');
+                      setAssignModalError('');
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.4rem',
+                      padding: '0.52rem 0.7rem',
+                      borderRadius: '7px',
+                      border: 'none',
+                      fontSize: '0.82rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: assignMode === 'replace' ? '#0f172a' : 'transparent',
+                      color: assignMode === 'replace' ? '#ffffff' : '#475569',
+                      transition: 'all 0.16s ease',
+                    }}
+                  >
+                    <User size={14} />
+                    <span>{isUnassigned ? 'Assign to One' : 'Replace Assignee'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAssignMode('collaborate');
+                      setAssignModalError('');
+                    }}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      gap: '0.4rem',
+                      padding: '0.52rem 0.7rem',
+                      borderRadius: '7px',
+                      border: 'none',
+                      fontSize: '0.82rem',
+                      fontWeight: 700,
+                      cursor: 'pointer',
+                      background: assignMode === 'collaborate' ? '#4338ca' : 'transparent',
+                      color: assignMode === 'collaborate' ? '#ffffff' : '#475569',
+                      transition: 'all 0.16s ease',
+                    }}
+                  >
+                    <Users size={14} />
+                    <span>{isUnassigned ? 'Assign Collaboratively' : 'Add Collaborator'}</span>
+                  </button>
+                </div>
+
+                {/* Current Assignees Box */}
+                {currentMembers.length > 0 && (
+                  <div
+                    style={{
+                      background: '#f8fafc',
+                      border: '1px solid #e2e8f0',
+                      borderRadius: '9px',
+                      padding: '0.65rem 0.85rem',
+                    }}
+                  >
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        marginBottom: '0.4rem',
+                      }}
+                    >
+                      <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#475569', textTransform: 'uppercase', letterSpacing: '0.03em' }}>
+                        Currently Assigned ({currentMembers.length})
+                      </span>
+                      {assignMode === 'collaborate' && removedExistingCount > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => setKeptExistingIds(currentMemberIds)}
+                          style={{
+                            border: 'none',
+                            background: 'none',
+                            color: '#4338ca',
+                            fontSize: '0.73rem',
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                            padding: 0,
+                          }}
+                        >
+                          Restore all
+                        </button>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                      {currentMembers.map((m) => {
+                        const isKept = assignMode !== 'collaborate' || keptExistingIds.includes(m._id);
+                        const canRemoveThis = assignMode === 'collaborate' && isKept && finalCollabTotal > 1;
+                        return (
+                          <span
+                            key={m._id}
+                            style={{
+                              display: 'inline-flex',
+                              alignItems: 'center',
+                              gap: '0.35rem',
+                              padding: '0.24rem 0.55rem',
+                              borderRadius: '999px',
+                              fontSize: '0.77rem',
+                              fontWeight: 600,
+                              background: isKept ? '#eff6ff' : '#fef2f2',
+                              color: isKept ? '#1d4ed8' : '#b91c1c',
+                              border: `1px solid ${isKept ? '#bfdbfe' : '#fecaca'}`,
+                              textDecoration: isKept ? 'none' : 'line-through',
+                              opacity: isKept ? 1 : 0.78,
+                            }}
+                          >
+                            <span>{resolveUserName(m) || m.name || 'User'}</span>
+                            {m._roleHint && (
+                              <span style={{ fontSize: '0.67rem', opacity: 0.75 }}>({m._roleHint})</span>
+                            )}
+                            {canRemoveThis && (
+                              <button
+                                type="button"
+                                title={`Remove ${resolveUserName(m) || m.name}`}
+                                onClick={() => {
+                                  setKeptExistingIds((prev) => prev.filter((id) => id !== m._id));
+                                  setAssignModalError('');
+                                }}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: '#1d4ed8',
+                                  cursor: 'pointer',
+                                  padding: 0,
+                                  display: 'inline-flex',
+                                  alignItems: 'center',
+                                }}
+                              >
+                                <X size={12} />
+                              </button>
+                            )}
+                            {assignMode === 'collaborate' && !isKept && (
+                              <button
+                                type="button"
+                                title="Restore member"
+                                onClick={() => setKeptExistingIds((prev) => [...prev, m._id])}
+                                style={{
+                                  border: 'none',
+                                  background: 'transparent',
+                                  color: '#b91c1c',
+                                  cursor: 'pointer',
+                                  padding: 0,
+                                  fontSize: '0.7rem',
+                                  fontWeight: 700,
+                                }}
+                              >
+                                ↩
+                              </button>
+                            )}
+                          </span>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Mode Guidance Banner */}
+                {assignMode === 'replace' && currentMembers.length > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '0.5rem',
+                      background: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: '8px',
+                      padding: '0.55rem 0.75rem',
+                      fontSize: '0.78rem',
+                      color: '#92400e',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <Info size={14} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+                    <span>
+                      Selecting a new user will <strong>replace</strong> the current assignee{currentMembers.length > 1 ? 's' : ''}. Previously assigned member{currentMembers.length > 1 ? 's' : ''} will receive a reassignment notice email.
+                    </span>
+                  </div>
+                )}
+
+                {/* Newly Selected Collaborators Chips */}
+                {assignMode === 'collaborate' && selectedNewCollabIds.length > 0 && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', alignItems: 'center' }}>
+                    <span style={{ fontSize: '0.73rem', fontWeight: 700, color: '#4338ca', marginRight: '0.2rem' }}>
+                      Adding ({selectedNewCollabIds.length}):
+                    </span>
+                    {selectedNewCollabIds.map((uid) => {
+                      const u = effectiveAssignees.find((a) => (a.id || a._id) === uid);
+                      return (
+                        <span
+                          key={uid}
+                          style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: '0.3rem',
+                            background: '#eef2ff',
+                            color: '#4338ca',
+                            border: '1px solid #c7d2fe',
+                            borderRadius: '999px',
+                            padding: '0.2rem 0.5rem',
+                            fontSize: '0.76rem',
+                            fontWeight: 600,
+                          }}
+                        >
+                          <span>{u ? (resolveUserName(u) || u.name) : 'Selected User'}</span>
+                          <button
+                            type="button"
+                            onClick={() => setSelectedNewCollabIds((prev) => prev.filter((id) => id !== uid))}
+                            style={{ border: 'none', background: 'none', color: '#4338ca', cursor: 'pointer', padding: 0, display: 'inline-flex' }}
+                          >
+                            <X size={12} />
+                          </button>
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+
+                {/* Search + Filter Controls */}
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
+                  <div className="tm-dropdown-search" style={{ margin: 0 }}>
+                    <Search size={14} className="tm-search-icon" />
+                    <input
+                      type="text"
+                      placeholder={assignMode === 'collaborate' ? 'Search users to add collaboratively...' : 'Search user by name, ID, or department...'}
+                      value={assignSearchQuery}
+                      onChange={(e) => setAssignSearchQuery(e.target.value)}
+                      style={{ padding: '0.55rem 0.75rem 0.55rem 2.1rem', borderRadius: '8px', borderColor: '#cbd5e1' }}
+                      autoFocus
+                    />
+                  </div>
+                  {showAdvancedFilters && (
+                    <div className="tm-dropdown-filter-controls" style={{ padding: 0 }}>
+                      <div className="tm-dept-filter-wrapper">
+                        <Building2 size={13} className="tm-dept-filter-icon" />
+                        <select
+                          className="tm-dept-filter-select"
+                          value={assignDeptFilter}
+                          onChange={(e) => setAssignDeptFilter(e.target.value)}
+                        >
+                          <option value="all">All Departments ({effectiveAssignees.length})</option>
+                          {departmentList.map((dept) => {
+                            const count = effectiveAssignees.filter((a) => a.department && a.department.toLowerCase() === dept.toLowerCase()).length;
+                            return (
+                              <option key={dept} value={dept}>
+                                {dept} {count > 0 ? `(${count})` : ''}
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+                      <div className="tm-role-filters">
+                        <button
+                          type="button"
+                          className={`tm-role-filter-btn ${assignRoleFilter === 'all' ? 'active' : ''}`}
+                          onClick={() => setAssignRoleFilter('all')}
+                        >All</button>
+                        <button
+                          type="button"
+                          className={`tm-role-filter-btn ${assignRoleFilter === 'department_admin' ? 'active' : ''}`}
+                          onClick={() => setAssignRoleFilter('department_admin')}
+                        >Admins</button>
+                        <button
+                          type="button"
+                          className={`tm-role-filter-btn ${assignRoleFilter === 'staff' ? 'active' : ''}`}
+                          onClick={() => setAssignRoleFilter('staff')}
+                        >Staff</button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                {/* User Selection List */}
+                <div
+                  style={{
+                    border: '1px solid #e2e8f0',
+                    borderRadius: '10px',
+                    maxHeight: '220px',
+                    overflowY: 'auto',
+                    background: '#ffffff',
+                  }}
+                >
+                  {filteredList.length === 0 ? (
+                    <div style={{ padding: '1.25rem', textAlign: 'center', color: '#64748b', fontSize: '0.84rem' }}>
+                      No eligible users found.
+                    </div>
+                  ) : (
+                    <ul className="tm-dropdown-list" style={{ maxHeight: 'none' }}>
+                      {filteredList.map((a) => {
+                        const userId = (a.id || a._id)?.toString();
+                        const isOriginalMember = assignMode === 'collaborate' && currentMemberIds.includes(userId);
+                        const isExistingKept = isOriginalMember && keptExistingIds.includes(userId);
+                        const isExistingRemoved = isOriginalMember && !keptExistingIds.includes(userId);
+                        const isSelected =
+                          assignMode === 'replace'
+                            ? assignTarget === userId
+                            : selectedNewCollabIds.includes(userId);
+                        const isMe = userId === currentUser.id || userId === currentUser._id;
+
+                        return (
+                          <li
+                            key={userId}
+                            className={`tm-dropdown-item ${isSelected ? 'selected' : ''}`}
+                            style={{
+                              opacity: isExistingKept ? 0.65 : isExistingRemoved ? 0.8 : 1,
+                              cursor: isExistingKept ? 'default' : 'pointer',
+                              background: isSelected
+                                ? (assignMode === 'collaborate' ? '#eef2ff' : '#f1f5f9')
+                                : isExistingRemoved
+                                ? '#fef2f2'
+                                : undefined,
+                            }}
+                            onClick={() => {
+                              setAssignModalError('');
+                              if (assignMode === 'replace') {
+                                setAssignTarget(userId);
+                              } else if (isExistingRemoved) {
+                                setKeptExistingIds((prev) => [...prev, userId]);
+                              } else {
+                                if (isExistingKept) return;
+                                setSelectedNewCollabIds((prev) =>
+                                  prev.includes(userId)
+                                    ? prev.filter((id) => id !== userId)
+                                    : [...prev, userId]
+                                );
+                              }
+                            }}
+                          >
+                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', flex: 1, minWidth: 0 }}>
+                              <input
+                                type={assignMode === 'replace' ? 'radio' : 'checkbox'}
+                                checked={isSelected || isExistingKept}
+                                disabled={isExistingKept}
+                                readOnly
+                                style={{ accentColor: assignMode === 'collaborate' ? '#4338ca' : '#0f172a', cursor: isExistingKept ? 'default' : 'pointer' }}
+                              />
+                              <div className="tm-assignee-info">
+                                <div className="tm-assignee-primary">
+                                  <span className="tm-assignee-name">{isMe ? 'me' : a.name}</span>
+                                  {a.role?.includes('admin') && <span className="tm-role-tag admin">Admin</span>}
+                                  {a.role === 'staff' && <span className="tm-role-tag staff">Staff</span>}
+                                  {isExistingKept && (
+                                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#1d4ed8', background: '#dbeafe', padding: '0.1rem 0.4rem', borderRadius: '999px' }}>
+                                      Assigned
+                                    </span>
+                                  )}
+                                  {isExistingRemoved && (
+                                    <span style={{ fontSize: '0.68rem', fontWeight: 700, color: '#b91c1c', background: '#fee2e2', padding: '0.1rem 0.4rem', borderRadius: '999px' }}>
+                                      Removed (click to restore)
+                                    </span>
+                                  )}
+                                </div>
+                                {a.department && <span className="tm-assignee-dept">{a.department}</span>}
+                              </div>
+                            </div>
+                            <span className="tm-assignee-role">ID: {a.universityId || 'N/A'}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+
+                {/* Mandatory Collaborative Notice & Acknowledgement */}
+                {assignMode === 'collaborate' && (requiresCollabAck || currentMembers.length === 0) && (
+                  <div
+                    style={{
+                      background: '#eef2ff',
+                      border: `1.5px solid ${collaborativeAck ? '#4338ca' : '#a5b4fc'}`,
+                      borderRadius: '10px',
+                      padding: '0.75rem 0.9rem',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: '0.5rem',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.5rem', fontSize: '0.8rem', color: '#312e81', lineHeight: 1.45 }}>
+                      <Users size={15} style={{ flexShrink: 0, marginTop: '0.12rem', color: '#4338ca' }} />
+                      <span>
+                        <strong>Collaborative (Shared) Task:</strong> Adding more than one person makes this task collaborative. <strong>Any one of the assigned members</strong> can upload deliverables and <strong>submit it for review</strong>.
+                      </span>
+                    </div>
+                    {requiresCollabAck && (
+                      <label
+                        style={{
+                          display: 'flex',
+                          alignItems: 'flex-start',
+                          gap: '0.5rem',
+                          fontSize: '0.8rem',
+                          fontWeight: 600,
+                          color: '#1e1b4b',
+                          cursor: 'pointer',
+                          paddingTop: '0.2rem',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={collaborativeAck}
+                          onChange={(e) => {
+                            setCollaborativeAck(e.target.checked);
+                            if (e.target.checked) setAssignModalError('');
+                          }}
+                          style={{ marginTop: '0.15rem', accentColor: '#4338ca', cursor: 'pointer' }}
+                        />
+                        <span>
+                          I confirm that added member{addedNewCount === 1 ? '' : 's'} will be assigned collaboratively and any one of them can submit this task for review.
+                        </span>
+                      </label>
+                    )}
+                  </div>
+                )}
+
+                {assignMode === 'collaborate' && !requiresCollabAck && removedExistingCount > 0 && (
+                  <div
+                    style={{
+                      display: 'flex',
+                      alignItems: 'flex-start',
+                      gap: '0.5rem',
+                      background: '#fffbeb',
+                      border: '1px solid #fde68a',
+                      borderRadius: '8px',
+                      padding: '0.55rem 0.75rem',
+                      fontSize: '0.78rem',
+                      color: '#92400e',
+                      lineHeight: 1.4,
+                    }}
+                  >
+                    <Info size={14} style={{ flexShrink: 0, marginTop: '0.1rem' }} />
+                    <span>
+                      {removedExistingCount} removed member{removedExistingCount === 1 ? '' : 's'} will receive a reassignment notice email.
+                      {finalCollabTotal === 1 ? ' This task will switch back to an individual assignment.' : ''}
+                    </span>
+                  </div>
+                )}
+
+                {assignModalError && (
+                  <div className="tm-dialog-error">
+                    <AlertCircle size={14} /> {assignModalError}
+                  </div>
+                )}
+              </div>
+
+              <div className="tm-dialog-footer">
+                <button
+                  type="button"
+                  className="tm-btn-cancel"
+                  onClick={() => setIsAssigning(false)}
+                  disabled={loading}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="tm-btn-primary"
+                  style={{
+                    backgroundColor: assignMode === 'collaborate' ? '#4338ca' : '#0f172a',
+                    borderColor: assignMode === 'collaborate' ? '#4338ca' : '#0f172a',
+                    color: '#ffffff',
+                  }}
+                  onClick={handleAssign}
+                  disabled={!canSubmitAssign || loading}
+                >
+                  {loading ? <Loader2 size={14} className="tm-spin" /> : <Check size={14} />}
+                  <span>
+                    {assignMode === 'replace'
+                      ? (isUnassigned ? 'Assign Task' : 'Replace Assignee')
+                      : (addedNewCount > 0
+                          ? `Add ${addedNewCount} Collaborator${addedNewCount === 1 ? '' : 's'}`
+                          : 'Save Team Changes')}
+                  </span>
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ─── Modal 1: Super Admin Direct Extend Deadline Modal ─── */}
       {isDirectExtendOpen && (

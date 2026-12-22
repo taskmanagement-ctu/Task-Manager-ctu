@@ -7,6 +7,7 @@ import { createNotification } from './notificationController';
 import {
   sendTaskAssignedEmail,
   sendTaskReassignedFromYouEmail,
+  sendTaskCollaboratorUpdateEmail,
 } from '../services/emailService';
 import {
   areDepartmentsEqual,
@@ -1521,7 +1522,12 @@ export const updateTask = async (req: Request, res: Response) => {
 // PATCH /api/tasks/:id/assign
 export const assignTask = async (req: Request, res: Response) => {
   try {
-    const { assignedTo } = req.body;
+    const {
+      assignedTo,
+      assignmentMode,
+      action,
+      collaborativeAcknowledged,
+    } = req.body;
     const user = req.user;
 
     if (user.role === 'staff') {
@@ -1538,9 +1544,350 @@ export const assignTask = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Completed or approved tasks cannot be reassigned.' });
     }
 
+    const isCreator = task.createdBy.toString() === user._id.toString();
+    const canManageInternal = !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
+    const hasCrossDeptPrivilege = user.role === 'super_admin' || Boolean(user.canCreateSuperAdminTasks);
+
+    const checkCanTouchTask = async () => {
+      if (hasCrossDeptPrivilege || isCreator || canManageInternal) return true;
+      if (task.assignedTo && task.assignedTo.toString() === user._id.toString()) return true;
+      if (task.assignedTo && await checkAdminStaffPermission(user._id.toString(), task.assignedTo.toString())) return true;
+      if (task.assignedTo === null) return true;
+      return false;
+    };
+
+    const getCurrentMemberIds = (): string[] => {
+      const set = new Set<string>();
+      if (Array.isArray(task.coAssignees) && task.coAssignees.length > 0) {
+        task.coAssignees.forEach((ca: any) => {
+          const id = (ca?._id || ca)?.toString();
+          if (id) set.add(id);
+        });
+      }
+      if (task.delegatedTo) set.add(task.delegatedTo.toString());
+      if (task.assignedTo && (!task.delegatedTo || task.assignmentMode === 'shared' || set.size > 0)) {
+        set.add(task.assignedTo.toString());
+      }
+      return Array.from(set);
+    };
+
+    const resolveActorInfo = () => {
+      const isVc = (
+        user?.universityId === '24051' ||
+        user?.email?.toLowerCase() === 'vc@ctuniversity.in' ||
+        user?.name?.toLowerCase().includes('nitin') ||
+        user?.name?.toLowerCase().includes('vice chancellor')
+      );
+      return {
+        actorName: isVc ? "Vice Chancellor's Office" : user.name,
+        actorEmail: isVc ? 'vc@ctuniversity.in' : user.email,
+      };
+    };
+
+    const populateTaskById = async (id: mongoose.Types.ObjectId) =>
+      Task.findById(id)
+        .populate('createdBy', 'name role universityId email department')
+        .populate('assignedTo', 'name role department universityId email')
+        .populate('delegatedTo', 'name role department universityId email')
+        .populate('coAssignees', 'name role department universityId email')
+        .populate('reviewRequestedBy', 'name role department universityId email')
+        .populate('ratedBy', 'name role universityId')
+        .populate('ratedUser', 'name role department universityId')
+        .populate('pausedBy', 'name role universityId')
+        .populate('handedOverFrom', 'name role universityId department')
+        .populate('parentTaskId', 'taskId title');
+
+    // Collect previous effective members (for replacement notifications / emails)
+    const prevAllMemberIds = getCurrentMemberIds();
     const prevAssignedId = task.assignedTo ? task.assignedTo.toString() : null;
     const prevDelegatedId = task.delegatedTo ? task.delegatedTo.toString() : null;
     const prevEffectiveAssigneeId = prevDelegatedId || prevAssignedId;
+
+    // ─── Collaborative Add / Team Update Mode ───
+    const isCollaborativeAction =
+      action === 'add_collaborative' ||
+      action === 'update_collaborators' ||
+      (Array.isArray(assignedTo) && assignmentMode === 'shared');
+
+    if (isCollaborativeAction) {
+      const canTouch = await checkCanTouchTask();
+      if (!canTouch) {
+        return res.status(403).json({ success: false, message: 'Forbidden. Cannot modify assignees for a task outside your permission scope.' });
+      }
+
+      const rawList = Array.isArray(assignedTo) ? assignedTo : (assignedTo ? [assignedTo] : []);
+      const normalizedIncomingIds = Array.from(
+        new Set(
+          rawList
+            .map((v: any) => (typeof v === 'string' ? v.trim() : String(v || '').trim()))
+            .filter((v: string) => v.length > 0)
+        )
+      );
+
+      for (const candidateId of normalizedIncomingIds) {
+        if (!mongoose.Types.ObjectId.isValid(candidateId)) {
+          return res.status(400).json({ success: false, message: 'One or more selected users are invalid.' });
+        }
+      }
+
+      const isAddOnly = action === 'add_collaborative';
+      const addedIds = normalizedIncomingIds.filter((id) => !prevAllMemberIds.includes(id));
+      const finalTeamIds = isAddOnly
+        ? Array.from(new Set([...prevAllMemberIds, ...normalizedIncomingIds]))
+        : normalizedIncomingIds;
+      const removedIds = isAddOnly ? [] : prevAllMemberIds.filter((id) => !finalTeamIds.includes(id));
+
+      if (finalTeamIds.length === 0) {
+        return res.status(400).json({ success: false, message: 'Please keep at least one assigned user on this task.' });
+      }
+      if (isAddOnly && addedIds.length === 0) {
+        return res.status(400).json({ success: false, message: 'Selected user(s) are already assigned to this task.' });
+      }
+      if (addedIds.length > 0 && finalTeamIds.length > 1 && collaborativeAcknowledged !== true) {
+        return res.status(400).json({
+          success: false,
+          message: 'Please confirm that added users will be assigned collaboratively and any one of them can submit this task.',
+        });
+      }
+      if (addedIds.length === 0 && removedIds.length === 0) {
+        return res.status(400).json({ success: false, message: 'No assignee changes detected.' });
+      }
+
+      // Check permissions on every newly added user
+      if (user.role === 'department_admin' && !user.canCreateSuperAdminTasks) {
+        for (const newId of addedIds) {
+          const hasPerm = await checkAdminStaffPermission(user._id.toString(), newId);
+          if (!hasPerm) {
+            return res.status(403).json({
+              success: false,
+              message: 'Forbidden. You can only add yourself or your active staff as collaborators.',
+            });
+          }
+        }
+      }
+
+      // Fetch user docs for added, removed, and final team members
+      const allRelevantIds = Array.from(new Set([...finalTeamIds, ...removedIds]));
+      const relevantUsers = await User.find({ _id: { $in: allRelevantIds } })
+        .select('_id name email universityId department role isActive')
+        .lean();
+      const userMap = new Map<string, any>();
+      relevantUsers.forEach((u: any) => userMap.set(u._id.toString(), u));
+
+      for (const newId of addedIds) {
+        const u = userMap.get(newId);
+        if (!u || !u.isActive) {
+          return res.status(400).json({ success: false, message: 'One or more added users are invalid or inactive.' });
+        }
+      }
+      for (const keptId of finalTeamIds) {
+        if (!userMap.has(keptId)) {
+          return res.status(400).json({ success: false, message: 'One or more selected users were not found.' });
+        }
+      }
+
+      // Update task assignment fields
+      const finalObjectIds = finalTeamIds.map((id) => new mongoose.Types.ObjectId(id));
+      if (finalTeamIds.length === 1) {
+        // Shrunk back to single assignee
+        const soleId = finalObjectIds[0];
+        task.assignedTo = soleId;
+        task.delegatedTo = null;
+        task.coAssignees = [soleId];
+        task.assignmentMode = 'individual';
+      } else {
+        task.assignmentMode = 'shared';
+        task.coAssignees = finalObjectIds;
+        if (!task.assignedTo || !finalTeamIds.includes(task.assignedTo.toString())) {
+          task.assignedTo = finalObjectIds[0];
+        }
+        if (task.delegatedTo && !finalTeamIds.includes(task.delegatedTo.toString())) {
+          task.delegatedTo = null;
+        }
+      }
+
+      if (!task.workflowType) {
+        const primaryUser = userMap.get(task.assignedTo?.toString() || finalTeamIds[0]);
+        if (hasCrossDeptPrivilege) {
+          task.workflowType = primaryUser?.role === 'department_admin' ? 'department_admin' : 'super_admin_direct';
+        } else {
+          task.workflowType = 'department_admin';
+        }
+      }
+
+      if (!task.department) {
+        const primaryUser = userMap.get(task.assignedTo?.toString() || finalTeamIds[0]);
+        if (primaryUser?.department && primaryUser.role !== 'super_admin') {
+          task.department = await resolveCanonicalDepartmentName(primaryUser.department);
+        }
+      }
+
+      // Audit comment(s)
+      const addedNames = addedIds.map((id) => userMap.get(id)?.name || 'Unknown');
+      const removedNames = removedIds.map((id) => userMap.get(id)?.name || 'Unknown');
+      const remainingNames = finalTeamIds.map((id) => userMap.get(id)?.name || 'Unknown');
+      task.comments = task.comments || [];
+
+      if (addedIds.length > 0 && finalTeamIds.length > 1) {
+        task.comments.push({
+          sender: user._id,
+          message: `🤝 [Collaborative Update] Added ${addedNames.join(', ')} as collaborative co-assignee${addedNames.length === 1 ? '' : 's'} by ${user.name}. Any assigned member can work on and submit this task for review.`,
+          channel: 'general',
+          attachments: [],
+          readBy: [user._id],
+          readAt: null,
+          createdAt: new Date(),
+        } as any);
+      } else if (addedIds.length > 0) {
+        task.comments.push({
+          sender: user._id,
+          message: `✅ [Task Assigned] Unassigned task assigned to ${addedNames.join(', ')} by ${user.name}.`,
+          channel: 'general',
+          attachments: [],
+          readBy: [user._id],
+          readAt: null,
+          createdAt: new Date(),
+        } as any);
+      }
+
+      if (removedIds.length > 0) {
+        task.comments.push({
+          sender: user._id,
+          message: `🔁 [Team Updated] Removed ${removedNames.join(', ')} from this task by ${user.name}. Remaining assignee${remainingNames.length === 1 ? '' : 's'}: ${remainingNames.join(', ')}.`,
+          channel: 'general',
+          attachments: [],
+          readBy: [user._id],
+          readAt: null,
+          createdAt: new Date(),
+        } as any);
+      }
+
+      await task.save();
+      const populatedTask = await populateTaskById(task._id);
+      const { actorName, actorEmail } = resolveActorInfo();
+
+      // Notify & email newly added collaborators
+      for (const newId of addedIds) {
+        if (newId === user._id.toString()) continue;
+        const member = userMap.get(newId);
+        if (!member) continue;
+        if (finalTeamIds.length > 1) {
+          createNotification(
+            member._id,
+            'task_assigned',
+            'Added to Collaborative Task',
+            `You were added as a collaborative co-assignee on Task #${populatedTask?.taskId || ''} "${task.title}" by ${actorName}. Any assigned member can submit it for review.`,
+            task._id,
+            user._id
+          );
+          if (member.email) {
+            sendTaskCollaboratorUpdateEmail({
+              toEmail: member.email,
+              recipientName: member.name,
+              variant: 'added',
+              taskTitle: task.title,
+              taskId: populatedTask?.taskId || '',
+              taskMongoId: populatedTask?._id?.toString() || task._id?.toString(),
+              deadline: task.deadline,
+              addedNames,
+              teamNames: remainingNames,
+              updatedByName: actorName,
+              updatedByRole: user.role,
+              updatedByEmail: actorEmail,
+            }).catch((err) => console.error('Error sending collaborative added email:', err));
+          }
+        } else {
+          createNotification(
+            member._id,
+            'task_assigned',
+            'Task Assigned to You',
+            `Task #${populatedTask?.taskId || ''} "${task.title}" has been assigned to you.`,
+            task._id,
+            user._id
+          );
+          if (member.email) {
+            sendTaskAssignedEmail(
+              member.email,
+              member.name,
+              task.title,
+              populatedTask?.taskId || '',
+              actorName,
+              user.role,
+              task.deadline,
+              task.description,
+              actorEmail,
+              populatedTask?._id?.toString() || task._id?.toString()
+            ).catch((err) => console.error('Error sending task assignment email:', err));
+          }
+        }
+      }
+
+      // Notify & email existing members when new collaborators were added
+      if (addedIds.length > 0 && finalTeamIds.length > 1) {
+        const keptExistingIds = prevAllMemberIds.filter((id) => finalTeamIds.includes(id));
+        for (const existingId of keptExistingIds) {
+          if (existingId === user._id.toString()) continue;
+          const existingMember = userMap.get(existingId);
+          if (!existingMember) continue;
+          createNotification(
+            existingMember._id,
+            'task_updated',
+            'Collaborator Added to Task',
+            `${addedNames.join(', ')} ${addedNames.length === 1 ? 'was' : 'were'} added collaboratively to Task #${populatedTask?.taskId || ''} "${task.title}" by ${actorName}. Any one of you can submit it for review.`,
+            task._id,
+            user._id
+          );
+          if (existingMember.email) {
+            sendTaskCollaboratorUpdateEmail({
+              toEmail: existingMember.email,
+              recipientName: existingMember.name,
+              variant: 'existing',
+              taskTitle: task.title,
+              taskId: populatedTask?.taskId || '',
+              taskMongoId: populatedTask?._id?.toString() || task._id?.toString(),
+              deadline: task.deadline,
+              addedNames,
+              teamNames: remainingNames,
+              updatedByName: actorName,
+              updatedByRole: user.role,
+              updatedByEmail: actorEmail,
+            }).catch((err) => console.error('Error sending collaborative existing email:', err));
+          }
+        }
+      }
+
+      // Notify & email removed collaborators
+      for (const remId of removedIds) {
+        if (remId === user._id.toString()) continue;
+        const removedMember = userMap.get(remId);
+        if (!removedMember) continue;
+        createNotification(
+          removedMember._id,
+          'task_updated',
+          'Removed from Task',
+          `You have been removed from Task #${populatedTask?.taskId || ''} "${task.title}" by ${actorName}. Remaining assignee${remainingNames.length === 1 ? '' : 's'}: ${remainingNames.join(', ')}.`,
+          task._id,
+          user._id
+        );
+        if (removedMember.email) {
+          sendTaskReassignedFromYouEmail({
+            toEmail: removedMember.email,
+            recipientName: removedMember.name,
+            taskTitle: task.title,
+            taskId: populatedTask?.taskId || '',
+            taskMongoId: populatedTask?._id?.toString() || task._id?.toString(),
+            newAssigneeName: remainingNames.join(', '),
+            reassignedByName: actorName,
+            reassignedByRole: user.role,
+            reassignedByEmail: actorEmail,
+          }).catch((err) => console.error('Error sending removed collaborator email:', err));
+        }
+      }
+
+      return res.status(200).json({ success: true, data: { task: populatedTask } });
+    }
+
+    // ─── Single Assign / Replace / Unassign Mode (Existing Behavior + Multi-Prev Cleanup) ───
     let prevAssigneeUser: any = null;
     if (prevEffectiveAssigneeId && mongoose.Types.ObjectId.isValid(prevEffectiveAssigneeId)) {
       prevAssigneeUser = await User.findById(prevEffectiveAssigneeId)
@@ -1554,93 +1901,76 @@ export const assignTask = async (req: Request, res: Response) => {
     if (assignedTo === null) {
       // Unassign
       if (user.role === 'department_admin') {
-        const canManageInternal = await isCurrentDeptAdminForInternalTask(user, task);
-        const canUnassign = 
-          task.createdBy.toString() === user._id.toString() ||
+        const canUnassign =
+          isCreator ||
           canManageInternal ||
           (task.assignedTo && task.assignedTo.toString() === user._id.toString()) ||
           (task.assignedTo && await checkAdminStaffPermission(user._id.toString(), task.assignedTo.toString()));
-          
+
         if (!canUnassign) {
           return res.status(403).json({ success: false, message: 'Forbidden. Cannot unassign this task.' });
         }
       }
-      // If we are unassigning
       if (task.delegatedTo) {
-         task.delegatedTo = null; // Unassign delegation
+        task.delegatedTo = null;
       } else {
-         task.assignedTo = null;
-         task.coAssignees = [];
+        task.assignedTo = null;
+        task.coAssignees = [];
+        task.assignmentMode = 'individual';
       }
     } else {
-      // Assign / Reassign
-      const targetUser = await User.findById(assignedTo);
+      const targetIdStr = typeof assignedTo === 'string' ? assignedTo.trim() : String(assignedTo || '').trim();
+      if (!mongoose.Types.ObjectId.isValid(targetIdStr)) {
+        return res.status(400).json({ success: false, message: 'Target user is invalid.' });
+      }
+      const targetUser = await User.findById(targetIdStr);
       if (!targetUser || !targetUser.isActive) {
         return res.status(400).json({ success: false, message: 'Target user is invalid or inactive.' });
       }
       targetUserDoc = targetUser;
 
       if (user.role === 'department_admin' && !user.canCreateSuperAdminTasks) {
-        const hasPermission = await checkAdminStaffPermission(user._id.toString(), assignedTo);
+        const hasPermission = await checkAdminStaffPermission(user._id.toString(), targetIdStr);
         if (!hasPermission) {
           return res.status(403).json({ success: false, message: 'Forbidden. Can only assign to yourself or your active staff.' });
         }
-        
-        // Ensure dept admin can actually touch this task
-        const canManageInternal = await isCurrentDeptAdminForInternalTask(user, task);
-        const canTouch = 
-          task.createdBy.toString() === user._id.toString() ||
-          canManageInternal ||
-          (task.assignedTo && task.assignedTo.toString() === user._id.toString()) ||
-          (task.assignedTo && await checkAdminStaffPermission(user._id.toString(), task.assignedTo.toString()));
-          
+
+        const canTouch = await checkCanTouchTask();
         if (!canTouch && task.assignedTo !== null) {
-            return res.status(403).json({ success: false, message: 'Forbidden. Cannot manipulate a task outside your permission scope.' });
+          return res.status(403).json({ success: false, message: 'Forbidden. Cannot manipulate a task outside your permission scope.' });
         }
-      } else if (user.role === 'super_admin' || user.canCreateSuperAdminTasks) {
-        // If workflowType is missing (migration) or it's unassigned, figure it out
+      } else if (hasCrossDeptPrivilege) {
         if (!task.workflowType) {
-          if (targetUser.role === 'department_admin') {
-            task.workflowType = 'department_admin';
-          } else {
-            task.workflowType = 'super_admin_direct';
-          }
+          task.workflowType = targetUser.role === 'department_admin' ? 'department_admin' : 'super_admin_direct';
         }
       }
 
-      // If workflowType is missing for a Dept Admin created task, assume it's department_admin
-      if (!task.workflowType && (user.role === 'department_admin' || task.createdBy.toString() === user._id.toString())) {
+      if (!task.workflowType && (user.role === 'department_admin' || isCreator)) {
         task.workflowType = 'department_admin';
       }
 
-      // Delegation / Assignment logic
-      const isCreator = task.createdBy.toString() === user._id.toString();
-      const canManageInternal = !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
-
       if (user.role === 'department_admin' && (isCreator || canManageInternal)) {
-        // Internal or creator-dept task: assign/reassign directly to target user and sync coAssignees
-        task.assignedTo = assignedTo;
+        task.assignedTo = targetUser._id;
         task.delegatedTo = null;
         task.assignmentMode = 'individual';
-        task.coAssignees = [assignedTo];
-        newEffectiveAssigneeId = assignedTo.toString();
+        task.coAssignees = [targetUser._id];
+        newEffectiveAssigneeId = targetUser._id.toString();
       } else if (
-        user.role === 'department_admin' && 
-        task.assignedTo && 
-        task.assignedTo.toString() === user._id.toString() && 
-        targetUser.role === 'staff'
+        user.role === 'department_admin' &&
+        task.assignedTo &&
+        task.assignedTo.toString() === user._id.toString() &&
+        targetUser.role === 'staff' &&
+        task.assignmentMode !== 'shared'
       ) {
-        // Super admin or cross-dept task assigned to Dept Admin: delegate to staff
-        task.delegatedTo = assignedTo;
+        task.delegatedTo = targetUser._id;
         wasDelegationChange = true;
-        newEffectiveAssigneeId = assignedTo.toString();
+        newEffectiveAssigneeId = targetUser._id.toString();
       } else {
-        // Normal direct assignment / reassignment (Super Admin or authorized cross-dept admin)
-        task.assignedTo = assignedTo;
+        task.assignedTo = targetUser._id;
         task.delegatedTo = null;
         task.assignmentMode = 'individual';
-        task.coAssignees = [assignedTo];
-        newEffectiveAssigneeId = assignedTo.toString();
+        task.coAssignees = [targetUser._id];
+        newEffectiveAssigneeId = targetUser._id.toString();
       }
 
       if (!wasDelegationChange && targetUser.department && targetUser.role !== 'super_admin') {
@@ -1649,8 +1979,7 @@ export const assignTask = async (req: Request, res: Response) => {
         task.department = await resolveCanonicalDepartmentName(targetUser.department);
       }
 
-      // Audit comment when assigning an unassigned task or reassigning from a previous user
-      if (!prevEffectiveAssigneeId) {
+      if (prevAllMemberIds.length === 0) {
         task.comments = task.comments || [];
         task.comments.push({
           sender: user._id,
@@ -1661,8 +1990,11 @@ export const assignTask = async (req: Request, res: Response) => {
           readAt: null,
           createdAt: new Date(),
         } as any);
-      } else if (prevEffectiveAssigneeId !== newEffectiveAssigneeId) {
-        const oldName = prevAssigneeUser?.name || 'previous assignee';
+      } else if (prevAllMemberIds.length > 1 || prevEffectiveAssigneeId !== newEffectiveAssigneeId) {
+        const oldUsers = await User.find({ _id: { $in: prevAllMemberIds } }).select('name').lean();
+        const oldName = oldUsers.length > 0
+          ? oldUsers.map((u: any) => u.name).join(', ')
+          : (prevAssigneeUser?.name || 'previous assignee');
         task.comments = task.comments || [];
         task.comments.push({
           sender: user._id,
@@ -1678,91 +2010,80 @@ export const assignTask = async (req: Request, res: Response) => {
 
     await task.save();
 
-    const populatedTask = await Task.findById(task._id)
-      .populate('createdBy', 'name role universityId email department')
-      .populate('assignedTo', 'name role department universityId email')
-      .populate('delegatedTo', 'name role department universityId email')
-      .populate('coAssignees', 'name role department universityId email')
-      .populate('reviewRequestedBy', 'name role department universityId email')
-      .populate('ratedBy', 'name role universityId')
-      .populate('ratedUser', 'name role department universityId')
-      .populate('pausedBy', 'name role universityId')
-      .populate('handedOverFrom', 'name role universityId department')
-      .populate('parentTaskId', 'taskId title');
+    const populatedTask = await populateTaskById(task._id);
+    const { actorName, actorEmail } = resolveActorInfo();
 
-    const creatorUser = user;
-    const isVc = (
-      creatorUser?.universityId === '24051' || 
-      creatorUser?.email?.toLowerCase() === 'vc@ctuniversity.in' || 
-      creatorUser?.name?.toLowerCase().includes('nitin') ||
-      creatorUser?.name?.toLowerCase().includes('vice chancellor')
-    );
-    const actorName = isVc ? "Vice Chancellor's Office" : creatorUser.name;
-    const actorEmail = isVc ? 'vc@ctuniversity.in' : creatorUser.email;
+    // Notify & email the NEW assigned/delegated user (if not already assigned or if switching from shared -> individual)
+    const notifyTarget = task.delegatedTo || (assignedTo ? targetUserDoc?._id : null);
+    const wasAlreadySoleAssignee =
+      prevAllMemberIds.length === 1 && notifyTarget && prevAllMemberIds[0] === notifyTarget.toString();
+    if (notifyTarget && !wasAlreadySoleAssignee && notifyTarget.toString() !== user._id.toString()) {
+      const wasInSharedTeam = prevAllMemberIds.length > 1 && prevAllMemberIds.includes(notifyTarget.toString());
+      if (!wasInSharedTeam) {
+        createNotification(
+          notifyTarget,
+          task.delegatedTo ? 'task_delegated' : 'task_assigned',
+          task.delegatedTo ? 'Task Delegated to You' : 'Task Assigned to You',
+          `Task #${populatedTask?.taskId || ''} "${task.title}" has been ${task.delegatedTo ? 'delegated' : 'assigned'} to you.`,
+          task._id,
+          user._id
+        );
 
-    // Notify & email the NEW assigned/delegated user (if changed and not self)
-    const notifyTarget = task.delegatedTo || assignedTo;
-    const isDifferentFromPrev = !prevEffectiveAssigneeId || (notifyTarget && notifyTarget.toString() !== prevEffectiveAssigneeId);
-    if (notifyTarget && isDifferentFromPrev && notifyTarget.toString() !== user._id.toString()) {
-      createNotification(
-        notifyTarget,
-        task.delegatedTo ? 'task_delegated' : 'task_assigned',
-        task.delegatedTo ? 'Task Delegated to You' : 'Task Assigned to You',
-        `Task #${populatedTask?.taskId || ''} "${task.title}" has been ${task.delegatedTo ? 'delegated' : 'assigned'} to you.`,
-        task._id,
-        user._id
-      );
-
-      // Send email to assigned / delegated user
-      const targetUserObj = (task.delegatedTo ? populatedTask?.delegatedTo : populatedTask?.assignedTo) as any;
-      if (targetUserObj?.email) {
-        sendTaskAssignedEmail(
-          targetUserObj.email,
-          targetUserObj.name,
-          task.title,
-          populatedTask?.taskId || '',
-          actorName,
-          creatorUser.role,
-          task.deadline,
-          task.description,
-          actorEmail,
-          populatedTask?._id?.toString() || task._id?.toString()
-        ).catch((err) => console.error('Error sending task assignment email:', err));
+        const targetUserObj = (task.delegatedTo ? populatedTask?.delegatedTo : populatedTask?.assignedTo) as any;
+        if (targetUserObj?.email) {
+          sendTaskAssignedEmail(
+            targetUserObj.email,
+            targetUserObj.name,
+            task.title,
+            populatedTask?.taskId || '',
+            actorName,
+            user.role,
+            task.deadline,
+            task.description,
+            actorEmail,
+            populatedTask?._id?.toString() || task._id?.toString()
+          ).catch((err) => console.error('Error sending task assignment email:', err));
+        }
       }
     }
 
-    // Notify & email the PREVIOUS assignee when reassigned to someone else
-    if (
-      prevAssigneeUser &&
-      targetUserDoc &&
-      prevEffectiveAssigneeId &&
-      newEffectiveAssigneeId &&
-      prevEffectiveAssigneeId !== newEffectiveAssigneeId &&
-      prevEffectiveAssigneeId !== user._id.toString()
-    ) {
-      createNotification(
-        prevAssigneeUser._id,
-        'task_updated',
-        'Task Reassigned',
-        `Task #${populatedTask?.taskId || ''} "${task.title}" has been reassigned from you to ${targetUserDoc.name} by ${actorName}.`,
-        task._id,
-        user._id
-      );
+    // Notify & email ALL PREVIOUS assignees who were replaced
+    if (targetUserDoc && newEffectiveAssigneeId) {
+      const replacedIds = wasDelegationChange
+        ? (prevEffectiveAssigneeId && prevEffectiveAssigneeId !== newEffectiveAssigneeId ? [prevEffectiveAssigneeId] : [])
+        : prevAllMemberIds.filter((id) => id !== newEffectiveAssigneeId);
 
-      if (prevAssigneeUser.email) {
-        sendTaskReassignedFromYouEmail({
-          toEmail: prevAssigneeUser.email,
-          recipientName: prevAssigneeUser.name,
-          taskTitle: task.title,
-          taskId: populatedTask?.taskId || '',
-          taskMongoId: populatedTask?._id?.toString() || task._id?.toString(),
-          newAssigneeName: targetUserDoc.name,
-          newAssigneeUniversityId: targetUserDoc.universityId,
-          newAssigneeDepartment: targetUserDoc.department,
-          reassignedByName: actorName,
-          reassignedByRole: creatorUser.role,
-          reassignedByEmail: actorEmail,
-        }).catch((err) => console.error('Error sending task reassigned-from-you email:', err));
+      const filteredReplacedIds = replacedIds.filter((id) => id !== user._id.toString());
+      if (filteredReplacedIds.length > 0) {
+        const replacedUsers = await User.find({ _id: { $in: filteredReplacedIds } })
+          .select('_id name email')
+          .lean();
+        for (const prevUser of replacedUsers as any[]) {
+          createNotification(
+            prevUser._id,
+            'task_updated',
+            'Task Reassigned',
+            `Task #${populatedTask?.taskId || ''} "${task.title}" has been reassigned from you to ${targetUserDoc.name} by ${actorName}.`,
+            task._id,
+            user._id
+          );
+
+          if (prevUser.email) {
+            sendTaskReassignedFromYouEmail({
+              toEmail: prevUser.email,
+              recipientName: prevUser.name,
+              taskTitle: task.title,
+              taskId: populatedTask?.taskId || '',
+              taskMongoId: populatedTask?._id?.toString() || task._id?.toString(),
+              newAssigneeName: targetUserDoc.name,
+              newAssigneeUniversityId: targetUserDoc.universityId,
+              newAssigneeDepartment: targetUserDoc.department,
+              reassignedByName: actorName,
+              reassignedByRole: user.role,
+              reassignedByEmail: actorEmail,
+            }).catch((err) => console.error('Error sending task reassigned-from-you email:', err));
+          }
+        }
       }
     }
 

@@ -1912,3 +1912,166 @@ export const sendTaskReassignedFromYouEmail = async (params: {
     console.error(`Failed to send Task Reassigned email to ${toEmail}:`, error);
   }
 };
+
+/**
+ * Notify either newly added collaborators or existing assignees when a task
+ * becomes collaborative (shared) or gets additional collaborative members.
+ */
+export const sendTaskCollaboratorUpdateEmail = async (params: {
+  toEmail: string;
+  recipientName: string;
+  variant: 'added' | 'existing';
+  taskTitle: string;
+  taskId: string;
+  taskMongoId?: string;
+  deadline?: Date | string;
+  addedNames: string[];
+  teamNames: string[];
+  updatedByName: string;
+  updatedByRole?: string;
+  updatedByEmail?: string;
+}) => {
+  const {
+    toEmail,
+    recipientName,
+    variant,
+    taskTitle,
+    taskId,
+    taskMongoId,
+    deadline,
+    addedNames,
+    teamNames,
+    updatedByName,
+    updatedByRole,
+    updatedByEmail,
+  } = params;
+
+  const isVcOffice =
+    updatedByEmail?.toLowerCase() === 'vc@ctuniversity.in' ||
+    updatedByName?.toLowerCase().includes('vice chancellor') ||
+    updatedByName?.toLowerCase().includes('nitin');
+
+  const senderDisplayName = isVcOffice
+    ? "Vice Chancellor's Office"
+    : (updatedByName || 'CT University TaskDesk');
+
+  const senderEmailAddress =
+    updatedByEmail ||
+    (isVcOffice ? 'vc@ctuniversity.in' : (process.env.EMAIL_USER || 'taskmanagement@ctuniversity.in'));
+
+  const roleLabel = isVcOffice
+    ? "Vice Chancellor's Office"
+    : updatedByRole === 'super_admin'
+    ? 'Super Administrator'
+    : updatedByRole === 'department_admin'
+    ? 'Department Administrator'
+    : 'Administrator';
+
+  const formattedDeadline = deadline
+    ? new Date(deadline).toLocaleString('en-IN', {
+        day: '2-digit',
+        month: 'short',
+        year: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+        hour12: true,
+        timeZone: 'Asia/Kolkata',
+      }) + ' IST'
+    : 'See TaskDesk';
+
+  const appUrl = process.env.FRONTEND_URL || 'https://taskdesk.ctuniversity.in';
+  const targetId = taskMongoId || taskId || '';
+  const taskUrl = targetId
+    ? `${appUrl}/tasks?openTask=${encodeURIComponent(targetId)}`
+    : `${appUrl}/tasks`;
+
+  const isAdded = variant === 'added';
+  const subject = isAdded
+    ? `Added to Collaborative Task: [Task #${taskId || ''}] ${taskTitle} - CT University TaskDesk`
+    : `Collaborator Added: [Task #${taskId || ''}] ${taskTitle} - CT University TaskDesk`;
+
+  const introText = isAdded
+    ? `You have been added as a <strong>collaborative co-assignee</strong> on the following task by <strong>${senderDisplayName}</strong> (${roleLabel}).`
+    : `<strong>${addedNames.join(', ')}</strong> ${addedNames.length === 1 ? 'has' : 'have'} been added as ${addedNames.length === 1 ? 'a collaborative co-assignee' : 'collaborative co-assignees'} on your task by <strong>${senderDisplayName}</strong> (${roleLabel}).`;
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <title>Collaborative Task Update - CT University TaskDesk</title>
+      <style>
+        body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #1e293b; }
+        .wrapper { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 14px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08); }
+        .header { background: #0f172a; padding: 28px 24px; text-align: center; }
+        .header h1 { margin: 0; font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; }
+        .header p { margin: 6px 0 0; font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.08em; }
+        .body { padding: 32px 28px; }
+        .badge { display: inline-block; background-color: #eef2ff; color: #4338ca; border: 1px solid #c7d2fe; font-size: 11px; font-weight: 800; padding: 5px 12px; border-radius: 20px; letter-spacing: 0.04em; margin-bottom: 16px; text-transform: uppercase; }
+        .greeting { font-size: 17px; font-weight: 700; color: #0f172a; margin-bottom: 10px; }
+        .desc { font-size: 14px; line-height: 1.6; color: #475569; margin-bottom: 20px; }
+        .task-card { background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #4f46e5; border-radius: 10px; padding: 18px; margin: 20px 0; }
+        .task-title { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }
+        .info-row { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; gap: 12px; }
+        .info-label { color: #64748b; font-weight: 500; flex-shrink: 0; }
+        .info-value { color: #0f172a; font-weight: 700; text-align: right; }
+        .note-box { margin-top: 14px; padding: 12px 14px; background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 8px; font-size: 12.5px; color: #312e81; line-height: 1.5; }
+        .cta-container { text-align: center; margin: 26px 0 10px; }
+        .cta-btn { display: inline-block; background-color: #4f46e5; color: #ffffff !important; text-decoration: none; font-size: 14px; font-weight: 700; padding: 12px 28px; border-radius: 8px; }
+        .footer { background: #f8fafc; padding: 18px 24px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+      </style>
+    </head>
+    <body>
+      <div class="wrapper">
+        <div class="header">
+          <h1>CT University TaskDesk</h1>
+          <p>Collaborative Task Notice</p>
+        </div>
+        <div class="body">
+          <div class="badge">${isAdded ? 'Added to Team Task' : 'Collaborative Team Updated'}</div>
+          <div class="greeting">Hello, ${recipientName || 'Colleague'}!</div>
+          <div class="desc">${introText}</div>
+          <div class="task-card">
+            <div class="task-title">
+              <span style="color: #4f46e5; margin-right: 6px;">#${taskId || ''}</span> ${taskTitle}
+            </div>
+            <div class="info-row">
+              <span class="info-label">Collaborative Team:</span>
+              <span class="info-value">${teamNames.join(', ')}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Deadline:</span>
+              <span class="info-value">${formattedDeadline}</span>
+            </div>
+            <div class="info-row" style="margin-bottom: 0;">
+              <span class="info-label">Updated By:</span>
+              <span class="info-value">${senderDisplayName}</span>
+            </div>
+            <div class="note-box">
+              <strong>Important:</strong> This is a <strong>collaborative (shared) task</strong>. Any one of the assigned members can upload deliverables and submit this task for review.
+            </div>
+          </div>
+          <div class="cta-container">
+            <a href="${taskUrl}" class="cta-btn">Open Task in TaskDesk &rarr;</a>
+          </div>
+        </div>
+        <div class="footer">
+          &copy; ${new Date().getFullYear()} CT University • TaskDesk Institutional Access
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  try {
+    return await transporter.sendMail({
+      from: `"${senderDisplayName}" <${senderEmailAddress}>`,
+      replyTo: `"${senderDisplayName}" <${senderEmailAddress}>`,
+      to: toEmail,
+      subject,
+      html,
+    });
+  } catch (error) {
+    console.error(`Failed to send Collaborative Task email to ${toEmail}:`, error);
+  }
+};
