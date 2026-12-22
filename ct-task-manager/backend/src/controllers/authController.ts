@@ -1,7 +1,9 @@
 import { Request, Response } from 'express';
+import crypto from 'crypto';
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
 import User, { PRIMARY_SUPER_ADMIN_ID } from '../models/User';
+import RevokedToken from '../models/RevokedToken';
 import VerifiedUser from '../models/VerifiedUser';
 import Department from '../models/Department';
 import OTP from '../models/OTP';
@@ -678,6 +680,7 @@ export const login = async (req: Request, res: Response) => {
       userId: user._id,
       universityId: user.universityId,
       role: user.role,
+      jti: crypto.randomUUID(),
     };
 
     const token = jwt.sign(payload, process.env.JWT_SECRET as string, {
@@ -719,6 +722,61 @@ export const login = async (req: Request, res: Response) => {
     return res.status(500).json({
       success: false,
       message: 'An unexpected error occurred during login.',
+    });
+  }
+};
+
+export const logout = async (req: Request, res: Response) => {
+  try {
+    const authHeader = req.headers.authorization;
+    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+      return res.status(200).json({
+        success: true,
+        message: 'Logged out successfully.',
+      });
+    }
+
+    const token = authHeader.split(' ')[1];
+    if (!token || !process.env.JWT_SECRET) {
+      return res.status(200).json({
+        success: true,
+        message: 'Logged out successfully.',
+      });
+    }
+
+    try {
+      const decoded: any = jwt.verify(token, process.env.JWT_SECRET);
+      const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+      const expiresAt = decoded?.exp
+        ? new Date(decoded.exp * 1000)
+        : new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+
+      if (decoded?.userId) {
+        await RevokedToken.updateOne(
+          { tokenHash },
+          {
+            $setOnInsert: {
+              tokenHash,
+              userId: decoded.userId,
+              expiresAt,
+            },
+          },
+          { upsert: true }
+        );
+      }
+    } catch {
+      // Token is already invalid or expired; treat logout as idempotent success
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: 'Logged out successfully.',
+    });
+  } catch (error) {
+    console.error('Logout Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'An unexpected error occurred during logout.',
     });
   }
 };

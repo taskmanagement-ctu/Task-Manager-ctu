@@ -18,6 +18,12 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   const [token, setToken] = useState<string | null>(tokenStorage.getToken());
   const [loading, setLoading] = useState<boolean>(true);
 
+  const clearSession = () => {
+    tokenStorage.clearToken();
+    setToken(null);
+    setCurrentUser(null);
+  };
+
   const refreshUser = async () => {
     try {
       const activeToken = tokenStorage.getToken();
@@ -26,14 +32,14 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
         if (response && response.success && response.data?.user) {
           setCurrentUser(response.data.user);
         } else {
-          logout();
+          clearSession();
         }
       } else {
         setCurrentUser(null);
       }
     } catch {
       // Session has expired or is invalid; silently clear state
-      logout();
+      clearSession();
     } finally {
       setLoading(false);
     }
@@ -56,9 +62,11 @@ export const AuthProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
   };
 
   const logout = () => {
-    tokenStorage.clearToken();
-    setToken(null);
-    setCurrentUser(null);
+    const activeToken = token || tokenStorage.getToken();
+    if (activeToken) {
+      api.logout(activeToken);
+    }
+    clearSession();
   };
 
   return (

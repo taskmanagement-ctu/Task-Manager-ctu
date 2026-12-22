@@ -1,5 +1,5 @@
 import { Router, Request, Response } from 'express';
-import { register, login, getMe, sendOTP, verifyOTP, resetPassword, changePassword } from '../controllers/authController';
+import { register, login, logout, getMe, sendOTP, verifyOTP, resetPassword, changePassword } from '../controllers/authController';
 import { authenticate, authorizeRoles } from '../middleware/auth';
 
 const router = Router();
@@ -33,6 +33,11 @@ router.post('/register', register);
 // @desc    Authenticate user and get token
 // @access  Public
 router.post('/login', login);
+
+// @route   POST /api/auth/logout
+// @desc    Revoke the active JWT token server-side
+// @access  Public (idempotent; verifies Bearer token if present)
+router.post('/logout', logout);
 
 // @route   GET /api/auth/me
 // @desc    Get current logged in user

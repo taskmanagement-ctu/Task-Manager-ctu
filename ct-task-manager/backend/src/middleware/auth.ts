@@ -1,6 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import User from '../models/User';
+import RevokedToken from '../models/RevokedToken';
 
 // Extend Express Request interface to include user
 declare global {
@@ -37,6 +39,16 @@ export const authenticate = async (req: Request, res: Response, next: NextFuncti
 
     // Verify token
     const decoded: any = jwt.verify(token, process.env.JWT_SECRET);
+
+    // Reject tokens that were explicitly invalidated on logout
+    const tokenHash = crypto.createHash('sha256').update(token).digest('hex');
+    const isRevoked = await RevokedToken.exists({ tokenHash });
+    if (isRevoked) {
+      return res.status(401).json({
+        success: false,
+        message: 'Session has been logged out. Please login again.',
+      });
+    }
 
     // Look up the user in MongoDB to ensure they still exist and are active
     const user = await User.findById(decoded.userId).select('-passwordHash');

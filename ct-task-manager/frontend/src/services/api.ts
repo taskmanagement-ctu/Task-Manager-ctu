@@ -723,6 +723,22 @@ export const api = {
   /**
    * Get the current authenticated user's profile from the database.
    */
+  logout: async (activeToken?: string | null): Promise<void> => {
+    const tokenToRevoke = activeToken || tokenStorage.getToken();
+    if (!tokenToRevoke) return;
+    try {
+      await fetch(`${API_URL}/api/auth/logout`, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${tokenToRevoke}`,
+        },
+        keepalive: true,
+      });
+    } catch {
+      // Best-effort revocation; local session is still cleared immediately
+    }
+  },
+
   getCurrentUser: async (): Promise<{ success: boolean; data: { user: User } }> => {
     return fetchWithAuth('/api/auth/me');
   },
