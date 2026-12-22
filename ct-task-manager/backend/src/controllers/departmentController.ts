@@ -139,7 +139,12 @@ export const updateDepartment = async (req: Request, res: Response) => {
       }
       try {
         const Task = require('../models/Task').default;
-        const deptTasks = await Task.find({ department: { $ne: null } }).select('_id department');
+        const deptTasks = await Task.find({
+          $or: [
+            { department: { $ne: null } },
+            { creatorDepartment: { $ne: null } },
+          ],
+        }).select('_id department creatorDepartment');
         const matchingTaskIds = deptTasks
           .filter((t: any) => areDepartmentsEqual(t.department, oldName))
           .map((t: any) => t._id);
@@ -147,6 +152,15 @@ export const updateDepartment = async (req: Request, res: Response) => {
           await Task.updateMany(
             { _id: { $in: matchingTaskIds } },
             { $set: { department: newName } }
+          );
+        }
+        const matchingCreatorTaskIds = deptTasks
+          .filter((t: any) => areDepartmentsEqual(t.creatorDepartment, oldName))
+          .map((t: any) => t._id);
+        if (matchingCreatorTaskIds.length > 0) {
+          await Task.updateMany(
+            { _id: { $in: matchingCreatorTaskIds } },
+            { $set: { creatorDepartment: newName } }
           );
         }
       } catch (err) {

@@ -87,20 +87,28 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const isCreatorSuperAdmin = Boolean(
     task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
   );
+  const creatorDept = task.creatorDepartment || (task.createdBy?.role === 'department_admin' ? task.createdBy?.department : null);
   const isCrossDeptCreator = Boolean(
-    task.createdBy?.role === 'department_admin' &&
-    task.createdBy?.department &&
+    !isCreatorSuperAdmin &&
+    creatorDept &&
     task.department &&
-    !areDepartmentsEqual(task.createdBy.department, task.department)
+    !areDepartmentsEqual(creatorDept, task.department)
+  );
+  const isCreatorDeptAdmin = Boolean(
+    currentUser?.role === 'department_admin' &&
+    currentUser?.department &&
+    creatorDept &&
+    areDepartmentsEqual(currentUser.department, creatorDept)
   );
   const isDeptAdminForInternalTask = Boolean(
     currentUser?.role === 'department_admin' &&
     !isCreatorSuperAdmin &&
-    !isCrossDeptCreator &&
-    task.workflowType !== 'super_admin_direct' &&
-    currentUser?.department &&
-    task.department &&
-    areDepartmentsEqual(currentUser.department, task.department)
+    (isCreatorDeptAdmin ||
+      (!isCrossDeptCreator &&
+        task.workflowType !== 'super_admin_direct' &&
+        currentUser?.department &&
+        task.department &&
+        areDepartmentsEqual(currentUser.department, task.department)))
   );
   const canDelete = isSuperAdmin || isCreator;
   const canEdit = (isSuperAdmin || isCreator || isDeptAdminForInternalTask) && task.status !== 'completed' && task.status !== 'approved';

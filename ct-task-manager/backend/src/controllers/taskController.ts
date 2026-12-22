@@ -43,6 +43,24 @@ const getDepartmentFilterCondition = async (rawDept: string | null | undefined) 
     $or: [
       { department: { $in: uniqueStrings } },
       ...regexList.map((rx) => ({ department: { $regex: rx } })),
+      { creatorDepartment: { $in: uniqueStrings } },
+      ...regexList.map((rx) => ({ creatorDepartment: { $regex: rx } })),
+    ],
+  };
+};
+
+const getExactDeptFieldCondition = async (field: 'department' | 'creatorDepartment', rawDept: string | null | undefined) => {
+  if (!rawDept || !rawDept.trim()) return null;
+  const canonical = await resolveCanonicalDepartmentName(rawDept);
+  const regexList: RegExp[] = [buildDepartmentRegex(rawDept)];
+  if (canonical && canonical !== rawDept) {
+    regexList.push(buildDepartmentRegex(canonical));
+  }
+  const uniqueStrings = Array.from(new Set([rawDept.trim(), ...(canonical ? [canonical] : [])]));
+  return {
+    $or: [
+      { [field]: { $in: uniqueStrings } },
+      ...regexList.map((rx) => ({ [field]: { $regex: rx } })),
     ],
   };
 };
@@ -94,23 +112,44 @@ const getTaskCreatorContext = async (task: any) => {
       .lean();
   }
   const isCreatorSuperAdmin = Boolean(creator && creator.role === 'super_admin');
+  const creatorDept = task?.creatorDepartment || (creator?.role === 'department_admin' ? creator.department : null);
   const isCrossDeptCreator = Boolean(
-    creator &&
-      creator.role === 'department_admin' &&
-      creator.department &&
+    !isCreatorSuperAdmin &&
+      creatorDept &&
       task?.department &&
-      !areDepartmentsEqual(creator.department, task.department)
+      !areDepartmentsEqual(creatorDept, task.department)
   );
-  return { creator, isCreatorSuperAdmin, isCrossDeptCreator };
+  return { creator, creatorDept, isCreatorSuperAdmin, isCrossDeptCreator };
+};
+
+const isCurrentDeptAdminForCreatorDept = (user: any, task: any, creatorDept?: string | null): boolean => {
+  if (!user || user.role !== 'department_admin' || !user.department) return false;
+  const resolvedCreatorDept = creatorDept ?? task?.creatorDepartment ?? null;
+  return Boolean(resolvedCreatorDept && areDepartmentsEqual(user.department, resolvedCreatorDept));
 };
 
 const isCurrentDeptAdminForInternalTask = async (user: any, task: any): Promise<boolean> => {
-  if (!user || user.role !== 'department_admin') return false;
-  if (!user.department || !task?.department) return false;
-  if (!areDepartmentsEqual(user.department, task.department)) return false;
-  if (task.workflowType === 'super_admin_direct') return false;
-  const { isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
-  return !isCreatorSuperAdmin && !isCrossDeptCreator;
+  if (!user || user.role !== 'department_admin' || !user.department) return false;
+  const { creatorDept, isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
+  if (isCreatorSuperAdmin) return false;
+  // Replacement dept admin inherits full management of tasks created by their department's previous admins (including cross-dept tasks)
+  if (creatorDept && areDepartmentsEqual(user.department, creatorDept)) return true;
+  if (!task?.department || !areDepartmentsEqual(user.department, task.department)) return false;
+  if (isCrossDeptCreator || task.workflowType === 'super_admin_direct') return false;
+  return true;
+};
+
+const resolveCreatorDeptAdminReviewerId = async (
+  creatorDept: string | null | undefined,
+  fallbackUserId: mongoose.Types.ObjectId | null
+): Promise<mongoose.Types.ObjectId | null> => {
+  if (creatorDept) {
+    const activeAdmin = await findActiveDepartmentAdmin(creatorDept);
+    if (activeAdmin) {
+      return activeAdmin._id as mongoose.Types.ObjectId;
+    }
+  }
+  return fallbackUserId;
 };
 
 const buildDeptAdminPendingReviewFilter = async (user: any) => {
@@ -131,27 +170,69 @@ const buildDeptAdminPendingReviewFilter = async (user: any) => {
     )
     .map((a) => a._id);
 
+  const myCreatorDeptCond = await getExactDeptFieldCondition('creatorDepartment', user.department);
+  const notOtherCreatorDept: any[] = [];
+  if (user.department) {
+    const otherDepts = Array.from(
+      new Set(
+        (activeDeptAdmins as any[])
+          .map((a) => a.department)
+          .filter((d) => d && !areDepartmentsEqual(d, user.department))
+      )
+    );
+    if (otherDepts.length > 0) {
+      notOtherCreatorDept.push({
+        $or: [
+          { creatorDepartment: null },
+          { creatorDepartment: '' },
+          { creatorDepartment: { $exists: false } },
+          { creatorDepartment: { $nin: otherDepts } },
+        ],
+      });
+    }
+  }
+
   const deptStageClause: any = {
     reviewStage: 'department_admin',
     $or: [
       {
         currentReviewer: user._id,
         $or: [
-          { createdBy: { $nin: otherDeptAdminIds } },
+          {
+            $and: [
+              { createdBy: { $nin: otherDeptAdminIds } },
+              ...notOtherCreatorDept,
+            ],
+          },
           { delegatedTo: { $ne: null } },
         ],
       },
       {
-        createdBy: { $nin: otherDeptAdminIds },
-        $or: [
-          { currentReviewer: null },
-          { currentReviewer: { $nin: otherDeptAdminIds } },
+        $and: [
+          { createdBy: { $nin: otherDeptAdminIds } },
+          ...notOtherCreatorDept,
+          {
+            $or: [
+              { currentReviewer: null },
+              { currentReviewer: { $nin: otherDeptAdminIds } },
+            ],
+          },
         ],
       },
     ],
   };
 
   const orClauses: any[] = [deptStageClause];
+  if (myCreatorDeptCond) {
+    orClauses.push({
+      ...myCreatorDeptCond,
+      $or: [
+        { delegatedTo: null },
+        { currentReviewer: user._id },
+        { reviewStage: 'super_admin' },
+      ],
+    });
+  }
   if (user.canCreateSuperAdminTasks) {
     orClauses.push({
       createdBy: user._id,
@@ -376,6 +457,10 @@ export const createTask = async (req: Request, res: Response) => {
     }
 
     const requestedMode = req.body.assignmentMode === 'shared' ? 'shared' : 'individual';
+    const creatorDepartment =
+      user.role === 'department_admin' && user.department
+        ? await resolveCanonicalDepartmentName(user.department)
+        : null;
     const createdTasks = [];
 
     if (requestedMode === 'shared' && uniqueAssigneeIds.length > 0) {
@@ -393,6 +478,7 @@ export const createTask = async (req: Request, res: Response) => {
         assignmentMode: 'shared',
         workflowType: wfType,
         department: taskDepartment,
+        creatorDepartment,
         priority: normalizedPriority,
         attachments: attachmentIds,
         requiredCompletionExtensions: parsedExtensions,
@@ -467,6 +553,7 @@ export const createTask = async (req: Request, res: Response) => {
           assignmentMode: 'individual',
           workflowType: info.workflowType,
           department: taskDepartment,
+          creatorDepartment,
           priority: normalizedPriority,
           attachments: attachmentIds,
           requiredCompletionExtensions: parsedExtensions,
@@ -1241,6 +1328,7 @@ export const getTaskById = async (req: Request, res: Response) => {
       else if (task.currentReviewer && task.currentReviewer.toString() === user._id.toString()) allowed = true;
       else if (inCoAssignees) allowed = true;
       else if (user.department && task.department && areDepartmentsEqual(user.department, task.department)) allowed = true;
+      else if (user.department && task.creatorDepartment && areDepartmentsEqual(user.department, task.creatorDepartment)) allowed = true;
       else if (task.assignedTo) {
         const staffId = task.assignedTo._id ? task.assignedTo._id.toString() : task.assignedTo.toString();
         const hasPerm = await checkAdminStaffPermission(user._id.toString(), staffId);
@@ -1756,16 +1844,16 @@ export const submitReview = async (req: Request, res: Response) => {
     task.submittedAt = new Date();
     task.reviewRequestedBy = user._id;
 
-    const { isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
+    const { creatorDept, isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
 
     if (task.isSubtask) {
-      // Subtasks go directly to their creator (Super Admin or cross-dept creator), or current dept admin for internal tasks
+      // Subtasks go directly to their creator (Super Admin or cross-dept creator dept admin), or current dept admin for internal tasks
       if (isCreatorSuperAdmin) {
         task.reviewStage = 'super_admin';
         task.currentReviewer = task.createdBy;
       } else if (isCrossDeptCreator) {
         task.reviewStage = 'department_admin';
-        task.currentReviewer = task.createdBy;
+        task.currentReviewer = await resolveCreatorDeptAdminReviewerId(creatorDept, task.createdBy);
       } else {
         task.reviewStage = 'department_admin';
         task.currentReviewer = await resolveCurrentDeptAdminReviewerId(task, task.createdBy);
@@ -1775,9 +1863,9 @@ export const submitReview = async (req: Request, res: Response) => {
       task.reviewStage = 'department_admin';
       task.currentReviewer = await resolveCurrentDeptAdminReviewerId(task, task.assignedTo);
     } else if (isCrossDeptCreator) {
-      // Cross-dept task created by an authorized Dept Admin (canCreateSuperAdminTasks) -> always goes back to creator
+      // Cross-dept task created by a dept's current or former admin -> routes to that department's current admin
       task.reviewStage = 'department_admin';
-      task.currentReviewer = task.createdBy;
+      task.currentReviewer = await resolveCreatorDeptAdminReviewerId(creatorDept, task.createdBy);
     } else if (!isCreatorSuperAdmin) {
       // Internal dept task -> goes directly to current Dept Admin for review & final approval
       task.reviewStage = 'department_admin';
@@ -1930,8 +2018,10 @@ export const reviewTask = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Task is not pending review.' });
     }
 
-    const { isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
+    const { creatorDept, isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
     const isTaskCreator = task.createdBy.toString() === user._id.toString();
+    const isCreatorDeptAdmin = isCurrentDeptAdminForCreatorDept(user, task, creatorDept);
+    const isCreatorOwner = isTaskCreator || isCreatorDeptAdmin;
     const isAssignedReviewer = Boolean(task.currentReviewer && task.currentReviewer.toString() === user._id.toString());
     const isSameDeptAdmin = Boolean(
       user.role === 'department_admin' &&
@@ -1944,20 +2034,20 @@ export const reviewTask = async (req: Request, res: Response) => {
     // Authorization
     if (user.role !== 'super_admin') {
       if (isCrossDeptCreator) {
-        const isStageOneDelegatedReview = Boolean(task.delegatedTo && !isTaskCreator && task.reviewStage === 'department_admin');
+        const isStageOneDelegatedReview = Boolean(task.delegatedTo && !isCreatorOwner && task.reviewStage === 'department_admin');
         if (isStageOneDelegatedReview) {
           if (!isAssignedReviewer && !isSameDeptAdmin) {
             return res.status(403).json({ success: false, message: 'Forbidden. You are not the reviewer for this task.' });
           }
-        } else if (!isTaskCreator) {
-          return res.status(403).json({ success: false, message: 'Forbidden. Only the task creator or Super Admin can review this cross-department task.' });
+        } else if (!isCreatorOwner) {
+          return res.status(403).json({ success: false, message: 'Forbidden. Only the task creator department admin or Super Admin can review this cross-department task.' });
         }
       } else if (task.reviewStage === 'super_admin') {
-        if (!(user.canCreateSuperAdminTasks && isTaskCreator)) {
+        if (!((user.canCreateSuperAdminTasks && isTaskCreator) || isCreatorDeptAdmin)) {
           return res.status(403).json({ success: false, message: 'Forbidden. Only Super Admin can perform final review.' });
         }
       } else if (task.reviewStage === 'department_admin') {
-        if (!isAssignedReviewer && !isSameDeptAdmin) {
+        if (!isAssignedReviewer && !isSameDeptAdmin && !isCreatorDeptAdmin) {
           return res.status(403).json({ success: false, message: 'Forbidden. You are not the reviewer for this task.' });
         }
       } else {
@@ -1989,16 +2079,16 @@ export const reviewTask = async (req: Request, res: Response) => {
         task.rejectionReason = null;
         finalApproved = true;
       }
-      // 2. Delegated cross-dept task reviewed by target Dept Admin -> forward to cross-dept creator
-      else if (isCrossDeptCreator && task.delegatedTo && !isTaskCreator) {
+      // 2. Delegated cross-dept task reviewed by target Dept Admin -> forward to creating department's current admin
+      else if (isCrossDeptCreator && task.delegatedTo && !isCreatorOwner) {
         task.reviewStage = 'department_admin';
         task.status = 'submitted_for_review';
-        task.currentReviewer = task.createdBy;
+        task.currentReviewer = await resolveCreatorDeptAdminReviewerId(creatorDept, task.createdBy);
         task.rejectionReason = null;
         forwardedToCreator = true;
       }
-      // 3. Cross-dept task approved by its creator (canCreateSuperAdminTasks admin) -> FINAL APPROVED!
-      else if (isTaskCreator && (isCrossDeptCreator || user.canCreateSuperAdminTasks)) {
+      // 3. Cross-dept task approved by its creator or creating department's current admin -> FINAL APPROVED!
+      else if (isCreatorOwner && (isCrossDeptCreator || user.canCreateSuperAdminTasks)) {
         task.status = 'approved';
         task.completedAt = new Date();
         task.reviewStage = 'none';
@@ -2262,6 +2352,10 @@ export const createSubtask = async (req: Request, res: Response) => {
     }
 
     const requestedMode = req.body.assignmentMode === 'shared' ? 'shared' : 'individual';
+    const subtaskCreatorDepartment =
+      user.role === 'department_admin' && user.department
+        ? await resolveCanonicalDepartmentName(user.department)
+        : null;
     const createdSubtasks = [];
 
     if (requestedMode === 'shared' && uniqueAssigneeIds.length > 0) {
@@ -2279,6 +2373,7 @@ export const createSubtask = async (req: Request, res: Response) => {
         assignmentMode: 'shared',
         workflowType: wfType,
         department: subtaskDepartment,
+        creatorDepartment: subtaskCreatorDepartment,
         priority: normalizedPriority,
         isSubtask: true,
         parentTaskId: parentTask._id
@@ -2351,6 +2446,7 @@ export const createSubtask = async (req: Request, res: Response) => {
           assignmentMode: 'individual',
           workflowType: info.workflowType,
           department: subtaskDepartment,
+          creatorDepartment: subtaskCreatorDepartment,
           priority: normalizedPriority,
           isSubtask: true,
           parentTaskId: parentTask._id
@@ -2774,8 +2870,12 @@ export const addTaskComment = async (req: Request, res: Response) => {
     } else if (isCoAssignee) {
       hasAccess = true;
     } else if (user.role === 'department_admin') {
-      // Check if task belongs to admin's department
-      if (user.department && task.department && areDepartmentsEqual(user.department, task.department)) {
+      // Check if task belongs to admin's department (assigned dept OR creating dept)
+      if (
+        user.department &&
+        ((task.department && areDepartmentsEqual(user.department, task.department)) ||
+          (task.creatorDepartment && areDepartmentsEqual(user.department, task.creatorDepartment)))
+      ) {
         hasAccess = true;
       } else {
         const assignedUser = await User.findById(task.assignedTo || task.delegatedTo);
@@ -3453,7 +3553,7 @@ export const requestDeadlineExtension = async (req: Request, res: Response) => {
     }
 
     // Determine initial stage
-    const { isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
+    const { creatorDept, isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
 
     let stage: 'department_admin' | 'super_admin' = 'department_admin';
     let targetReviewerId: mongoose.Types.ObjectId | null = null;
@@ -3477,15 +3577,15 @@ export const requestDeadlineExtension = async (req: Request, res: Response) => {
         }
       }
     } else if (isCrossDeptCreator) {
-      // Cross-dept task created by an authorized Dept Admin (canCreateSuperAdminTasks)
+      // Cross-dept task created by a dept's current or former admin
       if (user.role !== 'department_admin' && task.delegatedTo && task.delegatedTo.toString() === user._id.toString() && task.assignedTo) {
         // Delegated staff requests extension -> target Dept Admin endorses first
         stage = 'department_admin';
         targetReviewerId = await resolveCurrentDeptAdminReviewerId(task, task.assignedTo);
       } else {
-        // Direct cross-dept task or Dept Admin requesting -> straight to creator
+        // Direct cross-dept task or Dept Admin requesting -> straight to creating dept's current admin
         stage = 'department_admin';
-        targetReviewerId = task.createdBy;
+        targetReviewerId = await resolveCreatorDeptAdminReviewerId(creatorDept, task.createdBy);
       }
     } else {
       // Task created by Department Admin (internal dept task) -> notify current Dept Admin
@@ -3578,7 +3678,7 @@ export const reviewDeadlineExtension = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'No active extension request found on this task.' });
     }
 
-    const { isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
+    const { creatorDept, isCreatorSuperAdmin, isCrossDeptCreator } = await getTaskCreatorContext(task);
 
     const pad = (n: number) => String(n).padStart(2, '0');
     const formatDt = (d: Date) => `${pad(d.getDate())}/${pad(d.getMonth() + 1)}/${d.getFullYear()}, ${pad(d.getHours())}:${pad(d.getMinutes())}`;
@@ -3593,18 +3693,20 @@ export const reviewDeadlineExtension = async (req: Request, res: Response) => {
       }
 
       // Check jurisdiction:
-      // A Department Admin can only review/endorse if they created the task, were assigned/delegated the task,
-      // or the staff belongs to their roster or department.
+      // A Department Admin can only review/endorse if they created the task, lead the creating department,
+      // were assigned/delegated the task, or the staff belongs to their roster or department.
       const userIdStr = user._id.toString();
       const isCreator = task.createdBy && task.createdBy.toString() === userIdStr;
+      const isCreatorDeptAdmin = isCurrentDeptAdminForCreatorDept(user, task, creatorDept);
+      const isCreatorOwner = Boolean(isCreator || isCreatorDeptAdmin);
       const isAssigned = task.assignedTo && task.assignedTo.toString() === userIdStr;
-      if (isCrossDeptCreator && !isCreator && !task.delegatedTo) {
+      if (isCrossDeptCreator && !isCreatorOwner && !task.delegatedTo) {
         return res.status(403).json({
           success: false,
-          message: 'Forbidden. Only the task creator or Super Admin can review extension requests for this cross-department task.'
+          message: 'Forbidden. Only the creating department admin or Super Admin can review extension requests for this cross-department task.'
         });
       }
-      let isAuthorizedDeptAdmin = isCreator || isAssigned;
+      let isAuthorizedDeptAdmin = isCreatorOwner || isAssigned;
 
       if (!isAuthorizedDeptAdmin) {
         const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
@@ -3677,9 +3779,12 @@ export const reviewDeadlineExtension = async (req: Request, res: Response) => {
 
       } else {
         // action === 'endorse' OR 'approve'
-        if (isCreatorSuperAdmin || (isCrossDeptCreator && !isCreator)) {
+        if (isCreatorSuperAdmin || (isCrossDeptCreator && !isCreatorOwner)) {
           // Tasks originating from Super Admin or another Dept Admin (cross-dept creator): endorse & forward
-          const targetLabel = isCreatorSuperAdmin ? 'Super Admin' : 'Task Creator';
+          const targetLabel = isCreatorSuperAdmin ? 'Super Admin' : 'Creating Department Admin';
+          const forwardTargetId = isCreatorSuperAdmin
+            ? task.createdBy
+            : await resolveCreatorDeptAdminReviewerId(creatorDept, task.createdBy);
           task.extensionRequest.stage = isCreatorSuperAdmin ? 'super_admin' : 'department_admin';
           task.extensionRequest.status = 'endorsed';
           task.extensionRequest.deptAdminRemarks = remarks ? remarks.trim() : 'Endorsed by Department Admin';
@@ -3698,16 +3803,17 @@ export const reviewDeadlineExtension = async (req: Request, res: Response) => {
 
           await task.save();
 
-          // Notify Super Admin or Cross-Dept Creator
-          createNotification(
-            task.createdBy,
-            'deadline_extension_endorsed',
-            'Extension Request Endorsed',
-            `${user.name} endorsed the deadline extension request for Task #${task.taskId || ''} "${task.title}".`,
-            task._id,
-            user._id
-          );
-        } else {
+          // Notify Super Admin or Creating Dept's current Admin
+          if (forwardTargetId) {
+            createNotification(
+              forwardTargetId,
+              'deadline_extension_endorsed',
+              'Extension Request Endorsed',
+              `${user.name} endorsed the deadline extension request for Task #${task.taskId || ''} "${task.title}".`,
+              task._id,
+              user._id
+            );
+          }
           // Task created by Department Admin -> Dept Admin has final authority to approve!
           const newDeadline = approvedDeadline ? new Date(approvedDeadline) : new Date(task.extensionRequest.requestedDeadline);
           if (isNaN(newDeadline.getTime())) {

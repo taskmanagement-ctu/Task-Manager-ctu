@@ -307,12 +307,20 @@ const ReviewTasksPage: React.FC = () => {
       (task.createdBy?.universityId && currentUser?.universityId && task.createdBy.universityId === currentUser.universityId)
     );
     const isCreatorSuperAdmin = Boolean(task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001');
+    const creatorDept = task.creatorDepartment || (task.createdBy?.role === 'department_admin' ? task.createdBy?.department : null);
     const isCrossDeptCreator = Boolean(
-      task.createdBy?.role === 'department_admin' &&
-      task.createdBy?.department &&
+      !isCreatorSuperAdmin &&
+      creatorDept &&
       task.department &&
-      !areDepartmentsEqual(task.createdBy.department, task.department)
+      !areDepartmentsEqual(creatorDept, task.department)
     );
+    const isCreatorDeptAdmin = Boolean(
+      myRole === 'department_admin' &&
+      currentUser?.department &&
+      creatorDept &&
+      areDepartmentsEqual(currentUser.department, creatorDept)
+    );
+    const isCreatorOwner = isTaskCreator || isCreatorDeptAdmin;
     const isSameDeptAdmin = Boolean(
       myRole === 'department_admin' &&
       currentUser?.department &&
@@ -330,22 +338,22 @@ const ReviewTasksPage: React.FC = () => {
 
     if (myRole === 'department_admin') {
       if (isCrossDeptCreator) {
-        if (task.delegatedTo && !isTaskCreator && task.reviewStage === 'department_admin') {
+        if (task.delegatedTo && !isCreatorOwner && task.reviewStage === 'department_admin') {
           const canStageOne = Boolean((reviewerId && reviewerId === myId) || isSameDeptAdmin);
           return { canReview: canStageOne, isStageOneForward: canStageOne, isCreatorSuperAdmin, isCrossDeptCreator };
         }
-        return { canReview: isTaskCreator, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+        return { canReview: isCreatorOwner, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
       }
 
       if (task.reviewStage === 'super_admin') {
-        const canCreatorOverride = Boolean(currentUser?.canCreateSuperAdminTasks && isTaskCreator);
+        const canCreatorOverride = Boolean((currentUser?.canCreateSuperAdminTasks && isTaskCreator) || isCreatorDeptAdmin);
         return { canReview: canCreatorOverride, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
       }
 
       if (task.reviewStage === 'department_admin') {
         const isAssignedReviewer = Boolean(!reviewerId || (myId && reviewerId === myId));
-        const canReview = Boolean(isAssignedReviewer || isTaskCreator || isSameDeptAdmin);
-        const isStageOneForward = Boolean(isCreatorSuperAdmin && task.delegatedTo && !isTaskCreator);
+        const canReview = Boolean(isAssignedReviewer || isCreatorOwner || isSameDeptAdmin);
+        const isStageOneForward = Boolean(isCreatorSuperAdmin && task.delegatedTo && !isCreatorOwner);
         return { canReview, isStageOneForward, isCreatorSuperAdmin, isCrossDeptCreator };
       }
     }

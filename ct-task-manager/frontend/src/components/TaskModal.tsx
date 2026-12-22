@@ -1114,12 +1114,20 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const isCreatorSuperAdmin = Boolean(
     task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
   );
+  const creatorDept = task.creatorDepartment || (task.createdBy?.role === 'department_admin' ? task.createdBy?.department : null);
   const isCrossDeptCreator = Boolean(
-    task.createdBy?.role === 'department_admin' &&
-    task.createdBy?.department &&
+    !isCreatorSuperAdmin &&
+    creatorDept &&
     task.department &&
-    !areDepartmentsEqual(task.createdBy.department, task.department)
+    !areDepartmentsEqual(creatorDept, task.department)
   );
+  const isCreatorDeptAdmin = Boolean(
+    currentUser?.role === 'department_admin' &&
+    currentUser?.department &&
+    creatorDept &&
+    areDepartmentsEqual(currentUser.department, creatorDept)
+  );
+  const isCreatorOwner = isCreator || isCreatorDeptAdmin;
   const isSameDepartment = Boolean(
     currentUser?.department &&
     task.department &&
@@ -1128,9 +1136,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const isDeptAdminForInternalTask =
     currentUser?.role === 'department_admin' &&
     !isCreatorSuperAdmin &&
-    !isCrossDeptCreator &&
-    task.workflowType !== 'super_admin_direct' &&
-    isSameDepartment;
+    (isCreatorDeptAdmin || (!isCrossDeptCreator && task.workflowType !== 'super_admin_direct' && isSameDepartment));
 
   // Creator, current Dept Admin (for internal department tasks), or Super Admin can edit task details until finished
   const canEdit = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
@@ -1312,13 +1318,13 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
   const canRateOnApproval =
     currentUser.role === 'super_admin' ||
-    (currentUser.role === 'department_admin' && (isCreator || isDeptAdminForInternalTask));
+    (currentUser.role === 'department_admin' && (isCreatorOwner || isDeptAdminForInternalTask));
 
   const reviewerIdStr = (task.currentReviewer?._id || task.currentReviewer?.id || (typeof task.currentReviewer === 'string' ? task.currentReviewer : '')).toString();
   const isAssignedReviewer = Boolean(!reviewerIdStr || reviewerIdStr === (currentUser.id || currentUser._id || '').toString());
   const isStageOneForward = Boolean(
     currentUser.role === 'department_admin' &&
-    !isCreator &&
+    !isCreatorOwner &&
     ((isCreatorSuperAdmin && task.delegatedTo) || (isCrossDeptCreator && task.delegatedTo))
   );
 
@@ -1327,12 +1333,12 @@ const TaskModal: React.FC<TaskModalProps> = ({
       currentUser.role === 'super_admin' ||
       (currentUser.role === 'department_admin' && (
         isCrossDeptCreator
-          ? (task.delegatedTo && !isCreator && task.reviewStage === 'department_admin'
+          ? (task.delegatedTo && !isCreatorOwner && task.reviewStage === 'department_admin'
               ? (isAssignedReviewer || isSameDepartment)
-              : isCreator)
+              : isCreatorOwner)
           : task.reviewStage === 'super_admin'
-          ? Boolean(currentUser.canCreateSuperAdminTasks && isCreator)
-          : (task.reviewStage === 'department_admin' && (isAssignedReviewer || isCreator || isSameDepartment))
+          ? Boolean((currentUser.canCreateSuperAdminTasks && isCreator) || isCreatorDeptAdmin)
+          : (task.reviewStage === 'department_admin' && (isAssignedReviewer || isCreatorOwner || isSameDepartment))
       ))
     );
 

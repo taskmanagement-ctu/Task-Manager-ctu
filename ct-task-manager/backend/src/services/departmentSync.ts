@@ -54,6 +54,10 @@ export const syncAndNormalizeDepartments = async (): Promise<void> => {
           { department: dept.name },
           { $set: { department: canonical.name } }
         );
+        await Task.updateMany(
+          { creatorDepartment: dept.name },
+          { $set: { creatorDepartment: canonical.name } }
+        );
 
         // Delete the redundant department record
         await Department.deleteOne({ _id: dept._id });
@@ -273,6 +277,57 @@ export const syncAndNormalizeDepartments = async (): Promise<void> => {
     if (taskCanonOps.length > 0) {
       await Task.bulkWrite(taskCanonOps);
       console.log(`[DepartmentSync] Normalized department on ${taskCanonOps.length} task(s).`);
+    }
+
+    // 6. Backfill & normalize Task.creatorDepartment so replacement admins retain visibility & control
+    // over all tasks created by their department's previous admins (including cross-department tasks).
+    const tasksMissingCreatorDept = await Task.find({
+      $or: [
+        { creatorDepartment: null },
+        { creatorDepartment: '' },
+        { creatorDepartment: { $exists: false } },
+      ],
+    })
+      .select('_id createdBy')
+      .lean();
+
+    if (tasksMissingCreatorDept.length > 0) {
+      const creatorBackfillOps: any[] = [];
+      for (const t of tasksMissingCreatorDept as any[]) {
+        if (!t.createdBy) continue;
+        const creatorInfo = userDeptMap.get(t.createdBy.toString());
+        if (!creatorInfo || creatorInfo.role === 'super_admin' || !creatorInfo.department) continue;
+        creatorBackfillOps.push({
+          updateOne: {
+            filter: { _id: t._id },
+            update: { $set: { creatorDepartment: creatorInfo.department } },
+          },
+        });
+      }
+      if (creatorBackfillOps.length > 0) {
+        await Task.bulkWrite(creatorBackfillOps);
+        console.log(`[DepartmentSync] Backfilled creatorDepartment on ${creatorBackfillOps.length} task(s).`);
+      }
+    }
+
+    const tasksWithCreatorDept = await Task.find({ creatorDepartment: { $nin: [null, ''] } })
+      .select('_id creatorDepartment')
+      .lean();
+    const creatorDeptCanonOps: any[] = [];
+    for (const t of tasksWithCreatorDept as any[]) {
+      const matched = findMatchingDepartment(activeDepts, t.creatorDepartment);
+      if (matched && matched.name !== t.creatorDepartment) {
+        creatorDeptCanonOps.push({
+          updateOne: {
+            filter: { _id: t._id },
+            update: { $set: { creatorDepartment: matched.name } },
+          },
+        });
+      }
+    }
+    if (creatorDeptCanonOps.length > 0) {
+      await Task.bulkWrite(creatorDeptCanonOps);
+      console.log(`[DepartmentSync] Normalized creatorDepartment on ${creatorDeptCanonOps.length} task(s).`);
     }
 
     console.log('✅ [DepartmentSync] Department and Verified User category normalization complete.');

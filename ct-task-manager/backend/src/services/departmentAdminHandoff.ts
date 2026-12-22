@@ -102,6 +102,9 @@ const doesTaskBelongToDepartment = (
   oldAdminIdStr: string | null,
   userMap: Map<string, { name: string; role: string; department: string | null }>
 ): boolean => {
+  if (task.creatorDepartment && task.creatorDepartment.trim() && areDepartmentsEqual(task.creatorDepartment, canonicalDept)) {
+    return true;
+  }
   if (task.department && task.department.trim()) {
     return areDepartmentsEqual(task.department, canonicalDept);
   }
@@ -193,11 +196,14 @@ export const getDepartmentAdminHandoffPreview = async (
     );
   }
   const escapedDept = canonicalDept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  candidateQueryOr.push({ department: { $regex: new RegExp(`^${escapedDept}$`, 'i') } });
+  candidateQueryOr.push(
+    { department: { $regex: new RegExp(`^${escapedDept}$`, 'i') } },
+    { creatorDepartment: { $regex: new RegExp(`^${escapedDept}$`, 'i') } }
+  );
 
   const allDeptTasksRaw = await Task.find({ $or: candidateQueryOr })
     .select(
-      '_id status department assignedTo delegatedTo coAssignees assignmentMode createdBy reviewStage currentReviewer'
+      '_id status department creatorDepartment assignedTo delegatedTo coAssignees assignmentMode createdBy reviewStage currentReviewer'
     )
     .lean();
 
@@ -370,7 +376,10 @@ export const transferDepartmentAdminOwnership = async ({
     );
   }
   const escapedDept = canonicalDept.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  candidateOr.push({ department: { $regex: new RegExp(`^${escapedDept}$`, 'i') } });
+  candidateOr.push(
+    { department: { $regex: new RegExp(`^${escapedDept}$`, 'i') } },
+    { creatorDepartment: { $regex: new RegExp(`^${escapedDept}$`, 'i') } }
+  );
 
   const candidateTasks = await Task.find({ $or: candidateOr });
   const userMap = await loadTaskUserDeptMap(candidateTasks);
@@ -390,10 +399,20 @@ export const transferDepartmentAdminOwnership = async ({
     let handedOverReview = false;
     const isCompleted = COMPLETED_TASK_STATUSES.includes(task.status);
 
-    // Always stamp canonical department so new admin sees ALL historical + active cards
-    if (!task.department || task.department !== canonicalDept) {
-      task.department = canonicalDept;
+    // Always stamp canonical department (without overwriting another dept on cross-dept tasks created by oldAdmin)
+    const isCreatedByOldAdmin = Boolean(oldAdminIdStr && getIdStr(task.createdBy) === oldAdminIdStr);
+    if (isCreatedByOldAdmin && !task.creatorDepartment) {
+      task.creatorDepartment = canonicalDept;
       modified = true;
+    }
+    if (!task.department || (!isCreatedByOldAdmin && areDepartmentsEqual(task.department, canonicalDept) && task.department !== canonicalDept)) {
+      if (!task.department) {
+        task.department = canonicalDept;
+        modified = true;
+      } else if (task.department !== canonicalDept) {
+        task.department = canonicalDept;
+        modified = true;
+      }
     }
 
     if (isCompleted) {

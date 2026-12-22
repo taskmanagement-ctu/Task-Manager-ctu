@@ -72,6 +72,7 @@ export interface ITask extends Document {
   editedAt?: Date | null;
   editedBy?: mongoose.Types.ObjectId | null;
   department?: string | null;
+  creatorDepartment?: string | null;
   handedOverFrom?: mongoose.Types.ObjectId | null;
   handedOverAt?: Date | null;
   createdAt: Date;
@@ -423,6 +424,12 @@ const taskSchema = new Schema<ITask>(
       default: null
     },
     department: {
+      type: String,
+      trim: true,
+      default: null,
+      index: true,
+    },
+    creatorDepartment: {
       type: String,
       trim: true,
       default: null,

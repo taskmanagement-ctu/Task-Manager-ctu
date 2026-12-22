@@ -327,6 +327,7 @@ export interface Task {
   isSubtask?: boolean;
   workflowType?: string;
   department?: string | null;
+  creatorDepartment?: string | null;
   handedOverFrom?: any;
   handedOverAt?: string | null;
   reviewStage?: string;
