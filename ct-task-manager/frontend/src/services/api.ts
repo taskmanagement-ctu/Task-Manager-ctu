@@ -1005,7 +1005,7 @@ export const api = {
     });
   },
 
-  getTasks: async (params: { page?: number; limit?: number; search?: string; status?: string; assignee?: string; sortBy?: string; workflow?: string; reviewStage?: string; myReviewsOnly?: string; taskType?: string; department?: string; teamOnly?: string; delegatedAdminOnly?: string; overdue?: string; signal?: AbortSignal }): Promise<{ success: boolean; data: { tasks: any[]; pagination: Pagination } }> => {
+  getTasks: async (params: { page?: number; limit?: number; search?: string; status?: string; assignee?: string; sortBy?: string; workflow?: string; reviewStage?: string; myReviewsOnly?: string; deptScope?: 'all' | 'assigned' | 'created'; taskType?: string; department?: string; teamOnly?: string; delegatedAdminOnly?: string; overdue?: string; signal?: AbortSignal }): Promise<{ success: boolean; data: { tasks: any[]; pagination: Pagination } }> => {
     const query = new URLSearchParams();
     if (params.page) query.set('page', String(params.page));
     if (params.limit) query.set('limit', String(params.limit));
@@ -1016,6 +1016,7 @@ export const api = {
     if (params.workflow) query.set('workflow', params.workflow);
     if (params.reviewStage) query.set('reviewStage', params.reviewStage);
     if (params.myReviewsOnly) query.set('myReviewsOnly', params.myReviewsOnly);
+    if (params.deptScope && params.deptScope !== 'all') query.set('deptScope', params.deptScope);
     if (params.taskType) query.set('taskType', params.taskType);
     if (params.department) query.set('department', params.department);
     if (params.teamOnly) query.set('teamOnly', params.teamOnly);
@@ -1034,6 +1035,8 @@ export const api = {
       activeTasks: number;
       highPriorityTasks: number;
       pendingReviewTasks: number;
+      assignedCount?: number;
+      createdCount?: number;
     };
   }> => {
     return fetchWithAuth('/api/tasks/dept-dashboard-stats');

@@ -52,6 +52,15 @@ const TasksPage: React.FC = () => {
   const [delegatedAdminOnlyFilter, setDelegatedAdminOnlyFilter] = useState<boolean>(
     () => searchParams.get('delegatedAdminOnly') === 'true'
   );
+  const [deptScope, setDeptScope] = useState<'all' | 'assigned' | 'created'>(() => {
+    const raw = searchParams.get('scope');
+    return raw === 'assigned' || raw === 'created' ? raw : 'all';
+  });
+  const [deptScopeCounts, setDeptScopeCounts] = useState<{
+    all: number;
+    assigned: number;
+    created: number;
+  } | null>(null);
 
   // View & Mobile Filter Controls
   const [forceExpandedAll, setForceExpandedAll] = useState<boolean | null>(null);
@@ -96,6 +105,7 @@ const TasksPage: React.FC = () => {
     priority: searchParams.get('priority') || 'All',
     department: searchParams.get('department') || 'All',
     delegatedAdminOnly: searchParams.get('delegatedAdminOnly') === 'true',
+    scope: (searchParams.get('scope') === 'assigned' || searchParams.get('scope') === 'created' ? searchParams.get('scope') : 'all') as 'all' | 'assigned' | 'created',
   });
 
   useEffect(() => {
@@ -103,6 +113,8 @@ const TasksPage: React.FC = () => {
     const nextPriority = searchParams.get('priority') || 'All';
     const nextDept = searchParams.get('department') || 'All';
     const nextDelegated = searchParams.get('delegatedAdminOnly') === 'true';
+    const rawScope = searchParams.get('scope');
+    const nextScope = (rawScope === 'assigned' || rawScope === 'created' ? rawScope : 'all') as 'all' | 'assigned' | 'created';
     const shouldCreate = searchParams.get('create') === 'true';
 
     const prev = syncedUrlFiltersRef.current;
@@ -123,11 +135,16 @@ const TasksPage: React.FC = () => {
       if (nextDelegated) setTeamOnlyFilter(false);
       setPage(1);
     }
+    if (nextScope !== prev.scope) {
+      setDeptScope(nextScope);
+      setPage(1);
+    }
     syncedUrlFiltersRef.current = {
       status: nextStatus,
       priority: nextPriority,
       department: nextDept,
       delegatedAdminOnly: nextDelegated,
+      scope: nextScope,
     };
 
     if (shouldCreate) {
@@ -151,6 +168,7 @@ const TasksPage: React.FC = () => {
           search,
           status: statusFilter !== 'All' ? statusFilter : undefined,
           department: (!teamOnlyFilter && schoolFilter !== 'All') ? schoolFilter : undefined,
+          deptScope: user?.role === 'department_admin' && deptScope !== 'all' ? deptScope : undefined,
           teamOnly: teamOnlyFilter ? 'true' : undefined,
           delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
           overdue: priorityFilter === 'OVERDUE' ? 'true' : undefined,
@@ -303,6 +321,7 @@ const TasksPage: React.FC = () => {
         status: statusFilter !== 'All' ? statusFilter : undefined,
         taskType: taskTypeFilter !== 'All' ? taskTypeFilter : undefined,
         department: (!teamOnlyFilter && schoolFilter !== 'All') ? schoolFilter : undefined,
+        deptScope: user?.role === 'department_admin' && deptScope !== 'all' ? deptScope : undefined,
         teamOnly: teamOnlyFilter ? 'true' : undefined,
         delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
         overdue: priorityFilter === 'OVERDUE' ? 'true' : undefined,
@@ -403,11 +422,40 @@ const TasksPage: React.FC = () => {
     }
   };
 
+  const loadDeptScopeCounts = async () => {
+    if (user?.role !== 'department_admin') return;
+    try {
+      const res = await api.getDeptDashboardStats();
+      if (res.success && res.data) {
+        setDeptScopeCounts({
+          all: res.data.totalTasks,
+          assigned: res.data.assignedCount ?? 0,
+          created: res.data.createdCount ?? 0,
+        });
+      }
+    } catch (err) {
+      console.error('Failed to load dept scope counts', err);
+    }
+  };
+
+  const handleDeptScopeChange = (nextScope: 'all' | 'assigned' | 'created') => {
+    setDeptScope(nextScope);
+    setPage(1);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextScope === 'all') {
+      nextParams.delete('scope');
+    } else {
+      nextParams.set('scope', nextScope);
+    }
+    setSearchParams(nextParams, { replace: true });
+  };
+
   useEffect(() => {
     if (user) {
       loadAssignees();
       loadPendingCount();
       loadDepartments();
+      loadDeptScopeCounts();
     }
   }, [user]);
 
@@ -416,8 +464,11 @@ const TasksPage: React.FC = () => {
   useEffect(() => {
     if (user && !isCreatingTask) {
       loadTasks();
+      if (user.role === 'department_admin') {
+        loadDeptScopeCounts();
+      }
     }
-  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, isOverduePriorityFilter, user, debouncedSearch, isCreatingTask]);
+  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, deptScope, isOverduePriorityFilter, user, debouncedSearch, isCreatingTask]);
 
   // Handle openTask / openChat from notification popup click
   useEffect(() => {
@@ -613,6 +664,50 @@ const TasksPage: React.FC = () => {
             )}
           </div>
         </div>
+
+        {/* Department Admin Task Segregation Tabs */}
+        {user?.role === 'department_admin' && (
+          <div className="tasks-dept-scope-tabs" role="tablist" aria-label="Filter department tasks by direction">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={deptScope === 'all'}
+              className={`tasks-dept-scope-tab ${deptScope === 'all' ? 'active' : ''}`}
+              onClick={() => handleDeptScopeChange('all')}
+            >
+              <span>All Tasks</span>
+              {deptScopeCounts && (
+                <span className="tasks-dept-scope-count">{deptScopeCounts.all}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={deptScope === 'assigned'}
+              className={`tasks-dept-scope-tab ${deptScope === 'assigned' ? 'active' : ''}`}
+              onClick={() => handleDeptScopeChange('assigned')}
+              title="Tasks assigned to you or your department by Super Admin or other departments"
+            >
+              <span>Assigned to Us</span>
+              {deptScopeCounts && (
+                <span className="tasks-dept-scope-count">{deptScopeCounts.assigned}</span>
+              )}
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={deptScope === 'created'}
+              className={`tasks-dept-scope-tab ${deptScope === 'created' ? 'active' : ''}`}
+              onClick={() => handleDeptScopeChange('created')}
+              title="Tasks created by you or your department's previous admins"
+            >
+              <span>Created by Us</span>
+              {deptScopeCounts && (
+                <span className="tasks-dept-scope-count">{deptScopeCounts.created}</span>
+              )}
+            </button>
+          </div>
+        )}
 
         {/* Mobile Filter Pills */}
         <div className="mobile-filter-pills d-md-none">

@@ -45,6 +45,84 @@
   background-color: #1e293b;
 }
 
+/* Department Admin Segregation Tabs (All / Assigned to Us / Created by Us) */
+.tasks-dept-scope-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  margin-bottom: 1.25rem;
+  max-width: 100%;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.tasks-dept-scope-tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.tasks-dept-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.95rem;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #475569;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.15s ease, color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tasks-dept-scope-tab:hover {
+  color: #0f172a;
+  background-color: rgba(255, 255, 255, 0.55);
+}
+
+.tasks-dept-scope-tab.active {
+  background-color: #0f172a;
+  color: #ffffff;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.2);
+}
+
+.tasks-dept-scope-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: #e2e8f0;
+  color: #334155;
+}
+
+.tasks-dept-scope-tab.active .tasks-dept-scope-count {
+  background-color: rgba(255, 255, 255, 0.2);
+  color: #ffffff;
+}
+
+@media (max-width: 768px) {
+  .tasks-dept-scope-tabs {
+    display: flex;
+    width: 100%;
+    margin-bottom: 0.85rem;
+  }
+  .tasks-dept-scope-tab {
+    flex: 1 0 auto;
+    justify-content: center;
+    padding: 0.45rem 0.7rem;
+    font-size: 0.8rem;
+  }
+}
+
 /* Filters Row */
 .tasks-filters-bar {
   display: flex;

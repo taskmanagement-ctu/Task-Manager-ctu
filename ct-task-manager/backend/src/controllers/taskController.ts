@@ -894,7 +894,11 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
       ],
     };
 
-    const [allTasksSlim, pendingReviewTasks] = await Promise.all([
+    const myCreatorDeptCond = await getExactDeptFieldCondition('creatorDepartment', user.department);
+    const createdByMyDeptOr: any[] = [{ createdBy: user._id }];
+    if (myCreatorDeptCond) createdByMyDeptOr.push(...myCreatorDeptCond.$or);
+
+    const [allTasksSlim, pendingReviewTasks, createdCount] = await Promise.all([
       Task.find(visibilityQuery)
         .select('status deadline priority submittedAt completedAt updatedAt createdAt')
         .lean(),
@@ -905,10 +909,12 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
         : Task.countDocuments({
             $and: [visibilityQuery, { status: 'submitted_for_review', reviewStage: 'super_admin' }],
           }),
+      Task.countDocuments({ $and: [visibilityQuery, { $or: createdByMyDeptOr }] }),
     ]);
 
     const now = new Date();
     const totalTasks = allTasksSlim.length;
+    const assignedCount = Math.max(0, totalTasks - createdCount);
     let completedTasks = 0;
     let activeTasks = 0;
     let highPriorityTasks = 0;
@@ -959,6 +965,8 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
         activeTasks,
         highPriorityTasks,
         pendingReviewTasks,
+        assignedCount,
+        createdCount,
       },
     });
   } catch (error) {
@@ -1012,6 +1020,20 @@ export const getTasks = async (req: Request, res: Response) => {
         { currentReviewer: user._id },
         ...(deptFilterCond ? deptFilterCond.$or : [])
       ];
+
+      // Segregation filter for Department Admins: 'assigned' (received from Super Admin / other depts) vs 'created' (created by me / my dept)
+      const deptScope = String(req.query.deptScope || '').trim().toLowerCase();
+      if (deptScope === 'assigned' || deptScope === 'created') {
+        const myCreatorDeptCond = await getExactDeptFieldCondition('creatorDepartment', user.department);
+        const createdByMyDeptOr: any[] = [{ createdBy: user._id }];
+        if (myCreatorDeptCond) createdByMyDeptOr.push(...myCreatorDeptCond.$or);
+
+        if (deptScope === 'assigned') {
+          appendAndCondition(query, { $nor: createdByMyDeptOr });
+        } else {
+          appendAndCondition(query, { $or: createdByMyDeptOr });
+        }
+      }
     } else if (user.role === 'super_admin') {
       const teamOnly = req.query.teamOnly === 'true';
       const delegatedAdminOnly = req.query.delegatedAdminOnly === 'true';
