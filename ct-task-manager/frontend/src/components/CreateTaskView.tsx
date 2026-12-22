@@ -121,6 +121,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
     }
   ]);
   const [activeTab, setActiveTab] = useState(0);
+  const [assigneeError, setAssigneeError] = useState('');
 
   // Standard document, sheet, slide, and image formats
   const availableExtensions = [
@@ -304,6 +305,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
         list.splice(idx, 1);
       } else {
         list.push(userId);
+        setAssigneeError('');
       }
       cur.assignedTo = list;
       copy[activeTab] = cur;
@@ -387,6 +389,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
         list.splice(idx, 1);
       } else {
         list.push(userId);
+        setAssigneeError('');
       }
       cur.assignedTo = list;
       copy[activeInlineSubtaskTab] = cur;
@@ -426,6 +429,20 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const missingIndex = tasksToCreate.findIndex(t => {
+      const list = Array.isArray(t.assignedTo)
+        ? t.assignedTo
+        : (t.assignedTo ? [t.assignedTo] : []);
+      return list.filter(Boolean).length === 0;
+    });
+    if (missingIndex !== -1) {
+      setActiveTab(missingIndex);
+      setAssigneeError('Please select at least one assignee before creating this task.');
+      setIsAssignDropdownOpen(true);
+      assignDropdownRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
+    setAssigneeError('');
     setLoading(true);
     try {
       const forms = tasksToCreate.map(task => {
@@ -577,6 +594,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
         filteredAssignees.forEach(a => currentSet.add(a.id || a._id));
       }
       cur.assignedTo = Array.from(currentSet);
+      if (cur.assignedTo.length > 0) setAssigneeError('');
       copy[activeTab] = cur;
       return copy;
     });
@@ -753,7 +771,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
           <div className="ct-row">
             <div className="ct-input-group">
               <div className="ct-label-between">
-                <label className="ct-label">ASSIGN TO</label>
+                <label className="ct-label">ASSIGN TO <span style={{ color: '#ef4444' }}>*</span></label>
                 {currentAssignedIds.length > 0 && (
                   <span className="ct-assignee-counter-tag">
                     {currentAssignedIds.length} {currentAssignedIds.length === 1 ? 'person' : 'people'} selected
@@ -763,10 +781,11 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
               <div className="ct-custom-select-wrapper" ref={assignDropdownRef}>
                 <div 
                   className={`ct-custom-select ct-multi-select ${isAssignDropdownOpen ? 'open' : ''}`}
+                  style={assigneeError && currentAssignedIds.length === 0 ? { borderColor: '#ef4444', boxShadow: '0 0 0 2px rgba(239, 68, 68, 0.15)' } : undefined}
                   onClick={() => setIsAssignDropdownOpen(!isAssignDropdownOpen)}
                 >
                   {selectedAssignees.length === 0 ? (
-                    <span className="placeholder">Unassigned (Click to select assignees)</span>
+                    <span className="placeholder">Select at least one assignee...</span>
                   ) : (
                     <div className="ct-selected-chips-container">
                       {(isChipsExpanded ? selectedAssignees : selectedAssignees.slice(0, 2)).map(u => (
@@ -999,6 +1018,11 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
                         Done
                       </button>
                     </div>
+                  </div>
+                )}
+                {assigneeError && currentAssignedIds.length === 0 && (
+                  <div style={{ marginTop: '0.4rem', fontSize: '0.78rem', fontWeight: 600, color: '#dc2626' }}>
+                    {assigneeError}
                   </div>
                 )}
                 {currentAssignedIds.length > 1 && (

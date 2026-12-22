@@ -310,11 +310,10 @@ export const createTask = async (req: Request, res: Response) => {
     const validatedAssignees: ValidatedAssigneeInfo[] = [];
 
     if (uniqueAssigneeIds.length === 0) {
-      let wf: 'department_admin' | undefined = undefined;
-      if (user.role === 'department_admin') {
-        wf = 'department_admin';
-      }
-      validatedAssignees.push({ assigneeId: null, workflowType: wf });
+      return res.status(400).json({
+        success: false,
+        message: 'At least one assignee is required to create a task.'
+      });
     } else {
       for (const targetId of uniqueAssigneeIds) {
         const targetUser = await User.findById(targetId);
