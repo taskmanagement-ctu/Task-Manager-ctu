@@ -547,6 +547,8 @@ const TaskModal: React.FC<TaskModalProps> = ({
   // Assign mode
   const [isAssigning, setIsAssigning] = useState(false);
   const [assignTarget, setAssignTarget] = useState(task.delegatedTo ? (task.delegatedTo._id || task.delegatedTo.id) : (task.assignedTo ? (task.assignedTo._id || task.assignedTo.id) : ''));
+  const [fetchedAssignees, setFetchedAssignees] = useState<any[]>([]);
+  const effectiveAssignees = availableAssignees.length > 0 ? availableAssignees : fetchedAssignees;
   
   // Custom Assign Dropdown State (Main Task)
   const [isAssignDropdownOpen, setIsAssignDropdownOpen] = useState(false);
@@ -560,10 +562,45 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const deptPropKey = Array.isArray(departments)
     ? departments.map(d => (typeof d === 'string' ? d : d?.name || '')).filter(Boolean).join(',')
     : '';
-  const assigneesDeptKey = Array.isArray(availableAssignees)
-    ? availableAssignees.map(a => a?.department || '').filter(Boolean).join(',')
+  const assigneesDeptKey = Array.isArray(effectiveAssignees)
+    ? effectiveAssignees.map(a => a?.department || '').filter(Boolean).join(',')
     : '';
   const currentUserRole = currentUser?.role;
+
+  // Self-fetch assignees if TaskModal was opened from a page that did not pass availableAssignees
+  useEffect(() => {
+    if (!isAssigning || availableAssignees.length > 0 || fetchedAssignees.length > 0) return;
+    if (!currentUser || currentUser.role === 'staff') return;
+    let mounted = true;
+    const loadFallbackAssignees = async () => {
+      try {
+        if (currentUser.role === 'super_admin' || currentUser.canCreateSuperAdminTasks) {
+          const res = await api.getUsers({ limit: 1000, status: 'Active' });
+          if (mounted && res.data?.users) setFetchedAssignees(res.data.users);
+        } else if (currentUser.role === 'department_admin') {
+          const myId = currentUser.id || currentUser._id;
+          const [teamRes, deptRes] = await Promise.all([
+            myId ? api.getAdminAssignments(myId).catch(() => ({ data: { assignments: [] } })) : Promise.resolve({ data: { assignments: [] } }),
+            currentUser.department
+              ? api.getUsers({ department: currentUser.department, role: 'staff', status: 'Active', limit: 1000 }).catch(() => ({ data: { users: [] } }))
+              : Promise.resolve({ data: { users: [] } }),
+          ]);
+          const map = new Map<string, any>();
+          [...(teamRes.data?.assignments || []).map((a: any) => a.staffId), ...(deptRes.data?.users || [])]
+            .filter(Boolean)
+            .forEach((u: any) => {
+              const id = u._id || u.id;
+              if (id && id !== myId) map.set(id, u);
+            });
+          if (mounted) setFetchedAssignees(Array.from(map.values()));
+        }
+      } catch (err) {
+        console.error('Failed to load fallback assignees in TaskModal', err);
+      }
+    };
+    loadFallbackAssignees();
+    return () => { mounted = false; };
+  }, [isAssigning, availableAssignees.length, fetchedAssignees.length, currentUser]);
 
   // Load / build department list for filtering
   useEffect(() => {
@@ -582,7 +619,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
           console.error('Failed to load departments', err);
         }
       }
-      const assigneeDepts = (availableAssignees || []).map(a => a?.department).filter(Boolean);
+      const assigneeDepts = (effectiveAssignees || []).map(a => a?.department).filter(Boolean);
       const unique = Array.from(new Set([...depts, ...assigneeDepts])).sort((a, b) => a.localeCompare(b));
       if (isMounted) {
         setDepartmentList(prev => {
@@ -609,7 +646,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
   }, []);
 
   const getFilteredAssignees = (query: string, role: string, dept: string = 'all') => {
-    return availableAssignees.filter(a => {
+    return effectiveAssignees.filter(a => {
       // Role filter
       if (role === 'department_admin' && !a.role?.includes('admin')) return false;
       if (role === 'staff' && a.role !== 'staff') return false;
@@ -1138,13 +1175,22 @@ const TaskModal: React.FC<TaskModalProps> = ({
     !isCreatorSuperAdmin &&
     (isCreatorDeptAdmin || (!isCrossDeptCreator && task.workflowType !== 'super_admin_direct' && isSameDepartment));
 
+  const isUnassigned =
+    !task.assignedTo &&
+    !task.delegatedTo &&
+    (!Array.isArray(task.coAssignees) || task.coAssignees.length === 0);
+
   // Creator, current Dept Admin (for internal department tasks), or Super Admin can edit task details until finished
   const canEdit = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   
-  const canAssign = (currentUser.role === 'super_admin' || currentUser.role === 'department_admin') && 
-    task.status !== 'submitted_for_review' && task.status !== 'approved' && task.status !== 'on_hold';
+  const canAssign =
+    (isSuperAdmin || isCreator || isCreatorDeptAdmin || isDeptAdminForInternalTask || (currentUser.role === 'department_admin' && isAssignedToMe)) &&
+    task.status !== 'submitted_for_review' &&
+    task.status !== 'completed' &&
+    task.status !== 'approved' &&
+    task.status !== 'on_hold';
   
-  const canDelete = isSuperAdmin || isCreator;
+  const canDelete = isSuperAdmin || isCreator || (isUnassigned && isCreatorDeptAdmin);
   const isOnHold = task.status === 'on_hold';
   const canHoldResume = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   // Only the assigned performer can upload, add or delete deliverables, and only while task is in-progress/pending/rejected
@@ -1362,10 +1408,15 @@ const TaskModal: React.FC<TaskModalProps> = ({
   };
 
   const handleAssign = async () => {
+    if (!assignTarget) {
+      setError('Please select an assignee before saving.');
+      setIsAssignDropdownOpen(true);
+      return;
+    }
     try {
       setLoading(true);
       setError('');
-      await api.assignTask(task._id, assignTarget || null);
+      await api.assignTask(task._id, assignTarget);
       setIsAssigning(false);
       refreshTaskData();
     } catch (err: any) {
@@ -1997,6 +2048,78 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     <Clock size={13} /> Your deadline extension request is currently under review by {task.extensionRequest.stage === 'super_admin' ? 'Super Admin' : 'Department Admin'}.
                   </div>
                 )}
+              </div>
+            )}
+
+            {/* Prominent Red Warning Banner for Unassigned Tasks */}
+            {isUnassigned && (
+              <div
+                style={{
+                  backgroundColor: '#fef2f2',
+                  border: '1px solid #fecaca',
+                  borderLeft: '4px solid #dc2626',
+                  borderRadius: '10px',
+                  padding: '0.85rem 1rem',
+                  marginBottom: '0.9rem',
+                  display: 'flex',
+                  flexWrap: 'wrap',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  gap: '0.75rem',
+                }}
+              >
+                <div style={{ display: 'flex', alignItems: 'flex-start', gap: '0.6rem', flex: '1 1 260px' }}>
+                  <span className="tc-unassigned-dot" style={{ marginTop: '0.35rem' }} aria-hidden="true" />
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: '0.88rem', color: '#991b1b' }}>
+                      Unassigned Task — Action Required
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: '#7f1d1d', marginTop: '0.15rem', lineHeight: 1.4 }}>
+                      This task has no assignee yet. Please assign it to someone or delete it.
+                    </div>
+                  </div>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                  {canAssign && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsAssigning(true);
+                        setIsAssignDropdownOpen(true);
+                      }}
+                      style={{
+                        backgroundColor: '#dc2626',
+                        color: '#ffffff',
+                        border: 'none',
+                        borderRadius: '6px',
+                        padding: '0.42rem 0.78rem',
+                        fontSize: '0.78rem',
+                        fontWeight: 700,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Assign Now
+                    </button>
+                  )}
+                  {canDelete && (
+                    <button
+                      type="button"
+                      onClick={() => setShowDeleteConfirm(true)}
+                      style={{
+                        backgroundColor: '#ffffff',
+                        color: '#b91c1c',
+                        border: '1px solid #fecaca',
+                        borderRadius: '6px',
+                        padding: '0.42rem 0.72rem',
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        cursor: 'pointer',
+                      }}
+                    >
+                      Delete Task
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
@@ -3103,9 +3226,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
                           onClick={() => setIsAssignDropdownOpen(!isAssignDropdownOpen)}
                         >
                           {assignTarget ? (
-                            <span>{formatNameString(availableAssignees.find(a => a.id === assignTarget || a._id === assignTarget))}</span>
+                            <span>{formatNameString(effectiveAssignees.find(a => a.id === assignTarget || a._id === assignTarget))}</span>
                           ) : (
-                            <span style={{ color: '#94a3b8' }}>-- Unassigned --</span>
+                            <span style={{ color: '#dc2626', fontWeight: 600 }}>Select Assignee...</span>
                           )}
                           <ChevronDown size={16} color="#64748b" />
                         </div>
@@ -3137,9 +3260,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
                                       }}
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      <option value="all">All Departments ({availableAssignees.length})</option>
+                                      <option value="all">All Departments ({effectiveAssignees.length})</option>
                                       {departmentList.map(dept => {
-                                        const count = availableAssignees.filter(a => a.department && a.department.toLowerCase() === dept.toLowerCase()).length;
+                                        const count = effectiveAssignees.filter(a => a.department && a.department.toLowerCase() === dept.toLowerCase()).length;
                                         return (
                                           <option key={dept} value={dept}>
                                             {dept} {count > 0 ? `(${count})` : ''}
@@ -3171,15 +3294,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
                             </div>
                             
                             <ul className="tm-dropdown-list">
-                              <li 
-                                className={`tm-dropdown-item ${!assignTarget ? 'selected' : ''}`}
-                                onClick={() => {
-                                  setAssignTarget('');
-                                  setIsAssignDropdownOpen(false);
-                                }}
-                              >
-                                <span style={{ color: '#94a3b8' }}>-- Unassigned --</span>
-                              </li>
                               {getFilteredAssignees(assignSearchQuery, assignRoleFilter, assignDeptFilter).length === 0 && (
                                 <li className="tm-dropdown-item empty">No users found</li>
                               )}
@@ -3218,8 +3332,15 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       <button className="btn btn-secondary" onClick={() => setIsAssigning(false)}>Cancel</button>
                     </div>
                   ) : (
-                    <button className="btn btn-secondary" onClick={() => setIsAssigning(true)}>
-                      Assign Staff
+                    <button
+                      className="btn btn-secondary"
+                      onClick={() => {
+                        setIsAssigning(true);
+                        if (isUnassigned) setIsAssignDropdownOpen(true);
+                      }}
+                      style={isUnassigned ? { backgroundColor: '#dc2626', color: '#ffffff', borderColor: '#dc2626', fontWeight: 700 } : undefined}
+                    >
+                      {isUnassigned ? 'Assign Task' : 'Change Assignee'}
                     </button>
                   )
                 )}

@@ -4,7 +4,10 @@ import User, { PRIMARY_SUPER_ADMIN_ID } from '../models/User';
 import StaffAssignment from '../models/StaffAssignment';
 import mongoose from 'mongoose';
 import { createNotification } from './notificationController';
-import { sendTaskAssignedEmail } from '../services/emailService';
+import {
+  sendTaskAssignedEmail,
+  sendTaskReassignedFromYouEmail,
+} from '../services/emailService';
 import {
   areDepartmentsEqual,
   findMatchingDepartment,
@@ -1531,6 +1534,22 @@ export const assignTask = async (req: Request, res: Response) => {
     if (task.status === 'on_hold') {
       return res.status(400).json({ success: false, message: 'Task is currently On Hold. Resume it before reassigning.' });
     }
+    if (task.status === 'completed' || task.status === 'approved') {
+      return res.status(400).json({ success: false, message: 'Completed or approved tasks cannot be reassigned.' });
+    }
+
+    const prevAssignedId = task.assignedTo ? task.assignedTo.toString() : null;
+    const prevDelegatedId = task.delegatedTo ? task.delegatedTo.toString() : null;
+    const prevEffectiveAssigneeId = prevDelegatedId || prevAssignedId;
+    let prevAssigneeUser: any = null;
+    if (prevEffectiveAssigneeId && mongoose.Types.ObjectId.isValid(prevEffectiveAssigneeId)) {
+      prevAssigneeUser = await User.findById(prevEffectiveAssigneeId)
+        .select('_id name email universityId department role')
+        .lean();
+    }
+    let wasDelegationChange = false;
+    let newEffectiveAssigneeId: string | null = null;
+    let targetUserDoc: any = null;
 
     if (assignedTo === null) {
       // Unassign
@@ -1551,13 +1570,15 @@ export const assignTask = async (req: Request, res: Response) => {
          task.delegatedTo = null; // Unassign delegation
       } else {
          task.assignedTo = null;
+         task.coAssignees = [];
       }
     } else {
-      // Assign
+      // Assign / Reassign
       const targetUser = await User.findById(assignedTo);
       if (!targetUser || !targetUser.isActive) {
         return res.status(400).json({ success: false, message: 'Target user is invalid or inactive.' });
       }
+      targetUserDoc = targetUser;
 
       if (user.role === 'department_admin' && !user.canCreateSuperAdminTasks) {
         const hasPermission = await checkAdminStaffPermission(user._id.toString(), assignedTo);
@@ -1597,24 +1618,61 @@ export const assignTask = async (req: Request, res: Response) => {
       const canManageInternal = !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
 
       if (user.role === 'department_admin' && (isCreator || canManageInternal)) {
-        // Internal dept task (created by current or previous dept admin): assign directly to target staff
+        // Internal or creator-dept task: assign/reassign directly to target user and sync coAssignees
         task.assignedTo = assignedTo;
         task.delegatedTo = null;
+        task.assignmentMode = 'individual';
+        task.coAssignees = [assignedTo];
+        newEffectiveAssigneeId = assignedTo.toString();
       } else if (
         user.role === 'department_admin' && 
         task.assignedTo && 
         task.assignedTo.toString() === user._id.toString() && 
         targetUser.role === 'staff'
       ) {
-        // Super admin created task assigned to Dept Admin: delegate to staff
+        // Super admin or cross-dept task assigned to Dept Admin: delegate to staff
         task.delegatedTo = assignedTo;
+        wasDelegationChange = true;
+        newEffectiveAssigneeId = assignedTo.toString();
       } else {
-        task.assignedTo = assignedTo; // Normal assignment
-        task.delegatedTo = null; // Clear delegation if any
+        // Normal direct assignment / reassignment (Super Admin or authorized cross-dept admin)
+        task.assignedTo = assignedTo;
+        task.delegatedTo = null;
+        task.assignmentMode = 'individual';
+        task.coAssignees = [assignedTo];
+        newEffectiveAssigneeId = assignedTo.toString();
       }
 
-      if (!task.department && targetUser.department && targetUser.role !== 'super_admin') {
+      if (!wasDelegationChange && targetUser.department && targetUser.role !== 'super_admin') {
         task.department = await resolveCanonicalDepartmentName(targetUser.department);
+      } else if (!task.department && targetUser.department && targetUser.role !== 'super_admin') {
+        task.department = await resolveCanonicalDepartmentName(targetUser.department);
+      }
+
+      // Audit comment when assigning an unassigned task or reassigning from a previous user
+      if (!prevEffectiveAssigneeId) {
+        task.comments = task.comments || [];
+        task.comments.push({
+          sender: user._id,
+          message: `✅ [Task Assigned] Unassigned task assigned to ${targetUser.name} by ${user.name}.`,
+          channel: 'general',
+          attachments: [],
+          readBy: [user._id],
+          readAt: null,
+          createdAt: new Date(),
+        } as any);
+      } else if (prevEffectiveAssigneeId !== newEffectiveAssigneeId) {
+        const oldName = prevAssigneeUser?.name || 'previous assignee';
+        task.comments = task.comments || [];
+        task.comments.push({
+          sender: user._id,
+          message: `🔁 [Task Reassigned] ${wasDelegationChange ? 'Delegation' : 'Assignment'} changed from ${oldName} to ${targetUser.name} by ${user.name}.`,
+          channel: 'general',
+          attachments: [],
+          readBy: [user._id],
+          readAt: null,
+          createdAt: new Date(),
+        } as any);
       }
     }
 
@@ -1632,9 +1690,20 @@ export const assignTask = async (req: Request, res: Response) => {
       .populate('handedOverFrom', 'name role universityId department')
       .populate('parentTaskId', 'taskId title');
 
-    // Notify the assigned/delegated user
+    const creatorUser = user;
+    const isVc = (
+      creatorUser?.universityId === '24051' || 
+      creatorUser?.email?.toLowerCase() === 'vc@ctuniversity.in' || 
+      creatorUser?.name?.toLowerCase().includes('nitin') ||
+      creatorUser?.name?.toLowerCase().includes('vice chancellor')
+    );
+    const actorName = isVc ? "Vice Chancellor's Office" : creatorUser.name;
+    const actorEmail = isVc ? 'vc@ctuniversity.in' : creatorUser.email;
+
+    // Notify & email the NEW assigned/delegated user (if changed and not self)
     const notifyTarget = task.delegatedTo || assignedTo;
-    if (notifyTarget && notifyTarget.toString() !== user._id.toString()) {
+    const isDifferentFromPrev = !prevEffectiveAssigneeId || (notifyTarget && notifyTarget.toString() !== prevEffectiveAssigneeId);
+    if (notifyTarget && isDifferentFromPrev && notifyTarget.toString() !== user._id.toString()) {
       createNotification(
         notifyTarget,
         task.delegatedTo ? 'task_delegated' : 'task_assigned',
@@ -1647,28 +1716,53 @@ export const assignTask = async (req: Request, res: Response) => {
       // Send email to assigned / delegated user
       const targetUserObj = (task.delegatedTo ? populatedTask?.delegatedTo : populatedTask?.assignedTo) as any;
       if (targetUserObj?.email) {
-        const creatorUser = user;
-        const isVc = (
-          creatorUser?.universityId === '24051' || 
-          creatorUser?.email?.toLowerCase() === 'vc@ctuniversity.in' || 
-          creatorUser?.name?.toLowerCase().includes('nitin') ||
-          creatorUser?.name?.toLowerCase().includes('vice chancellor')
-        );
-        const creatorName = isVc ? "Vice Chancellor's Office" : creatorUser.name;
-        const creatorEmail = isVc ? 'vc@ctuniversity.in' : creatorUser.email;
-
         sendTaskAssignedEmail(
           targetUserObj.email,
           targetUserObj.name,
           task.title,
           populatedTask?.taskId || '',
-          creatorName,
+          actorName,
           creatorUser.role,
           task.deadline,
           task.description,
-          creatorEmail,
+          actorEmail,
           populatedTask?._id?.toString() || task._id?.toString()
         ).catch((err) => console.error('Error sending task assignment email:', err));
+      }
+    }
+
+    // Notify & email the PREVIOUS assignee when reassigned to someone else
+    if (
+      prevAssigneeUser &&
+      targetUserDoc &&
+      prevEffectiveAssigneeId &&
+      newEffectiveAssigneeId &&
+      prevEffectiveAssigneeId !== newEffectiveAssigneeId &&
+      prevEffectiveAssigneeId !== user._id.toString()
+    ) {
+      createNotification(
+        prevAssigneeUser._id,
+        'task_updated',
+        'Task Reassigned',
+        `Task #${populatedTask?.taskId || ''} "${task.title}" has been reassigned from you to ${targetUserDoc.name} by ${actorName}.`,
+        task._id,
+        user._id
+      );
+
+      if (prevAssigneeUser.email) {
+        sendTaskReassignedFromYouEmail({
+          toEmail: prevAssigneeUser.email,
+          recipientName: prevAssigneeUser.name,
+          taskTitle: task.title,
+          taskId: populatedTask?.taskId || '',
+          taskMongoId: populatedTask?._id?.toString() || task._id?.toString(),
+          newAssigneeName: targetUserDoc.name,
+          newAssigneeUniversityId: targetUserDoc.universityId,
+          newAssigneeDepartment: targetUserDoc.department,
+          reassignedByName: actorName,
+          reassignedByRole: creatorUser.role,
+          reassignedByEmail: actorEmail,
+        }).catch((err) => console.error('Error sending task reassigned-from-you email:', err));
       }
     }
 
@@ -3276,8 +3370,16 @@ export const deleteTask = async (req: Request, res: Response) => {
     const isSuperAdmin = user.role === 'super_admin';
     const creatorId = (task.createdBy as any)?._id?.toString() || (task.createdBy as any)?.id?.toString() || task.createdBy?.toString();
     const isCreator = creatorId === user._id.toString() || (task.createdBy as any)?.universityId === user.universityId;
+    const isUnassigned = !task.assignedTo && !task.delegatedTo && (!Array.isArray(task.coAssignees) || task.coAssignees.length === 0);
+    const isCreatorDeptAdmin = Boolean(
+      isUnassigned &&
+      user.role === 'department_admin' &&
+      user.department &&
+      (task.creatorDepartment || task.department) &&
+      areDepartmentsEqual(user.department, task.creatorDepartment || task.department)
+    );
 
-    if (!isSuperAdmin && !isCreator) {
+    if (!isSuperAdmin && !isCreator && !isCreatorDeptAdmin) {
       return res.status(403).json({
         success: false,
         message: 'Forbidden. You do not have permission to delete this task. Only the task creator or a Super Administrator can delete tasks.'

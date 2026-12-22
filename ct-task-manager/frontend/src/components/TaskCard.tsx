@@ -419,6 +419,10 @@ const TaskCard: React.FC<TaskCardProps> = ({
   );
   const showDelegated = Boolean(task.delegatedTo?.name && !isSuperAdmin);
   const displayAssignee = showDelegated ? task.delegatedTo : task.assignedTo;
+  const isUnassignedTask =
+    !task.assignedTo &&
+    !task.delegatedTo &&
+    (!Array.isArray(task.coAssignees) || task.coAssignees.length === 0);
 
   const handleCardClick = () => {
     // On mobile view (<= 768px), if collapsed, tap expands the card
@@ -451,6 +455,15 @@ const TaskCard: React.FC<TaskCardProps> = ({
             ) : (
               <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
                 <span style={{ fontWeight: 800 }}>#{task.taskId}</span>
+                {isUnassignedTask && (
+                  <span
+                    className="tc-unassigned-badge"
+                    title="Warning: This task is unassigned. Open to assign it or delete it."
+                  >
+                    <span className="tc-unassigned-dot" aria-hidden="true" />
+                    UNASSIGNED
+                  </span>
+                )}
                 {hasDeck && (
                   <span className="tc-deck-tag" title={`Card Deck with ${subtaskCount} subtasks stacked backward`}>
                     <Layers size={11} /> DECK ({subtaskCount})
@@ -865,8 +878,12 @@ const TaskCard: React.FC<TaskCardProps> = ({
                   ) : '?'}
                 </div>
                 <div className="tc-assignee-info">
-                  <span className="tc-assignee-name">
-                    {(displayAssignee?.universityId === '24051' || displayAssignee?.email === 'vc@ctuniversity.in' || displayAssignee?.name?.toLowerCase().includes('nitin')) ? "Vice Chancellor's Office" : (displayAssignee?.name || 'Unassigned')}
+                  <span
+                    className="tc-assignee-name"
+                    style={isUnassignedTask ? { color: '#b91c1c', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '0.3rem' } : undefined}
+                  >
+                    {isUnassignedTask && <span className="tc-unassigned-dot" aria-hidden="true" />}
+                    {(displayAssignee?.universityId === '24051' || displayAssignee?.email === 'vc@ctuniversity.in' || displayAssignee?.name?.toLowerCase().includes('nitin')) ? "Vice Chancellor's Office" : (displayAssignee?.name || 'Unassigned — Assign')}
                   </span>
                   {displayAssignee?.universityId && (
                     <span className="tc-assignee-id">

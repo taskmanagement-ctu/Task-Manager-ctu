@@ -889,6 +889,54 @@ const TasksPage: React.FC = () => {
           </div>
         </div>
 
+        {/* Warning Notice for Any Unassigned Tasks Visible on This Page */}
+        {!loading && (() => {
+          const unassignedList = tasks.filter(
+            (t: any) => !t.assignedTo && !t.delegatedTo && (!Array.isArray(t.coAssignees) || t.coAssignees.length === 0)
+          );
+          if (unassignedList.length === 0) return null;
+          return (
+            <div
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                flexWrap: 'wrap',
+                gap: '0.75rem',
+                padding: '0.7rem 0.95rem',
+                marginBottom: '1rem',
+                backgroundColor: '#fef2f2',
+                border: '1px solid #fecaca',
+                borderLeft: '4px solid #dc2626',
+                borderRadius: '8px',
+                color: '#991b1b',
+                fontSize: '0.84rem',
+              }}
+            >
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: '0.5rem', fontWeight: 600 }}>
+                <span className="tc-unassigned-dot" aria-hidden="true" />
+                {unassignedList.length} unassigned task{unassignedList.length > 1 ? 's' : ''} found — please assign or delete {unassignedList.length > 1 ? 'them' : 'it'}.
+              </span>
+              <button
+                type="button"
+                onClick={() => setSelectedTask(unassignedList[0])}
+                style={{
+                  backgroundColor: '#dc2626',
+                  color: '#ffffff',
+                  border: 'none',
+                  borderRadius: '6px',
+                  padding: '0.35rem 0.75rem',
+                  fontSize: '0.78rem',
+                  fontWeight: 700,
+                  cursor: 'pointer',
+                }}
+              >
+                Open #{unassignedList[0].taskId}
+              </button>
+            </div>
+          );
+        })()}
+
         {error && <div className="error-message" style={{ marginBottom: '1rem' }}>{error}</div>}
 
         {loading ? (

@@ -1746,3 +1746,169 @@ export const sendDepartmentPermissionUpdatedEmail = async ({
     console.error(`Failed to send department permission updated email to ${toEmail}:`, error);
   }
 };
+
+/**
+ * Notify a previous assignee by email when a task assigned/delegated to them
+ * has been reassigned to someone else.
+ */
+export const sendTaskReassignedFromYouEmail = async (params: {
+  toEmail: string;
+  recipientName: string;
+  taskTitle: string;
+  taskId: string;
+  taskMongoId?: string;
+  newAssigneeName: string;
+  newAssigneeUniversityId?: string;
+  newAssigneeDepartment?: string | null;
+  reassignedByName: string;
+  reassignedByRole?: string;
+  reassignedByEmail?: string;
+}) => {
+  const {
+    toEmail,
+    recipientName,
+    taskTitle,
+    taskId,
+    taskMongoId,
+    newAssigneeName,
+    newAssigneeUniversityId,
+    newAssigneeDepartment,
+    reassignedByName,
+    reassignedByRole,
+    reassignedByEmail,
+  } = params;
+
+  const isVcOffice =
+    reassignedByEmail?.toLowerCase() === 'vc@ctuniversity.in' ||
+    reassignedByName?.toLowerCase().includes('vice chancellor') ||
+    reassignedByName?.toLowerCase().includes('nitin');
+
+  const senderDisplayName = isVcOffice
+    ? "Vice Chancellor's Office"
+    : (reassignedByName || 'CT University TaskDesk');
+
+  const senderEmailAddress =
+    reassignedByEmail ||
+    (isVcOffice ? 'vc@ctuniversity.in' : (process.env.EMAIL_USER || 'taskmanagement@ctuniversity.in'));
+
+  const roleLabel = isVcOffice
+    ? "Vice Chancellor's Office"
+    : reassignedByRole === 'super_admin'
+    ? 'Super Administrator'
+    : reassignedByRole === 'department_admin'
+    ? 'Department Administrator'
+    : 'Administrator';
+
+  const newAssigneeDisplay = [
+    newAssigneeName,
+    newAssigneeUniversityId ? `(${newAssigneeUniversityId})` : '',
+    newAssigneeDepartment ? `— ${newAssigneeDepartment}` : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const appUrl = process.env.FRONTEND_URL || 'https://taskdesk.ctuniversity.in';
+  const targetId = taskMongoId || taskId || '';
+  const taskUrl = targetId
+    ? `${appUrl}/tasks?openTask=${encodeURIComponent(targetId)}`
+    : `${appUrl}/tasks`;
+
+  const changedAt = new Date().toLocaleString('en-IN', {
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+    timeZone: 'Asia/Kolkata',
+  });
+
+  const subject = `Task Reassigned: [Task #${taskId || ''}] ${taskTitle} - CT University TaskDesk`;
+
+  const html = `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+      <meta charset="utf-8">
+      <title>Task Reassigned - CT University TaskDesk</title>
+      <style>
+        body { margin: 0; padding: 24px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; background-color: #f8fafc; color: #1e293b; }
+        .wrapper { max-width: 540px; margin: 0 auto; background: #ffffff; border-radius: 14px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 10px 25px -5px rgba(15, 23, 42, 0.08); }
+        .header { background: #0f172a; padding: 28px 24px; text-align: center; }
+        .header h1 { margin: 0; font-size: 22px; font-weight: 800; color: #ffffff; letter-spacing: -0.02em; }
+        .header p { margin: 6px 0 0; font-size: 11px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 0.08em; }
+        .body { padding: 32px 28px; }
+        .badge { display: inline-block; background-color: #fef3c7; color: #92400e; border: 1px solid #fde68a; font-size: 11px; font-weight: 800; padding: 5px 12px; border-radius: 20px; letter-spacing: 0.04em; margin-bottom: 16px; text-transform: uppercase; }
+        .greeting { font-size: 17px; font-weight: 700; color: #0f172a; margin-bottom: 10px; }
+        .desc { font-size: 14px; line-height: 1.6; color: #475569; margin-bottom: 20px; }
+        .task-card { background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #f59e0b; border-radius: 10px; padding: 18px; margin: 20px 0; }
+        .task-title { font-size: 16px; font-weight: 700; color: #0f172a; margin-bottom: 12px; }
+        .info-row { display: flex; justify-content: space-between; font-size: 13px; margin-bottom: 8px; gap: 12px; }
+        .info-label { color: #64748b; font-weight: 500; flex-shrink: 0; }
+        .info-value { color: #0f172a; font-weight: 700; text-align: right; }
+        .note-box { margin-top: 14px; padding: 12px 14px; background: #fffbeb; border: 1px solid #fde68a; border-radius: 8px; font-size: 12.5px; color: #78350f; line-height: 1.5; }
+        .cta-container { text-align: center; margin: 26px 0 10px; }
+        .cta-btn { display: inline-block; background-color: #0f172a; color: #ffffff !important; text-decoration: none; font-size: 14px; font-weight: 700; padding: 12px 28px; border-radius: 8px; }
+        .footer { background: #f8fafc; padding: 18px 24px; text-align: center; font-size: 11px; color: #94a3b8; border-top: 1px solid #e2e8f0; }
+      </style>
+    </head>
+    <body>
+      <div class="wrapper">
+        <div class="header">
+          <h1>CT University TaskDesk</h1>
+          <p>Task Reassignment Notice</p>
+        </div>
+        <div class="body">
+          <div class="badge">Assignment Transferred</div>
+          <div class="greeting">Hello, ${recipientName || 'Colleague'}!</div>
+          <div class="desc">
+            Please note that the following task previously assigned to you has been reassigned by <strong>${senderDisplayName}</strong> (${roleLabel}).
+          </div>
+          <div class="task-card">
+            <div class="task-title">
+              <span style="color: #d97706; margin-right: 6px;">#${taskId || ''}</span> ${taskTitle}
+            </div>
+            <div class="info-row">
+              <span class="info-label">Previously Assigned To:</span>
+              <span class="info-value">${recipientName || 'You'}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Now Assigned To:</span>
+              <span class="info-value" style="color: #1d4ed8;">${newAssigneeDisplay}</span>
+            </div>
+            <div class="info-row">
+              <span class="info-label">Reassigned By:</span>
+              <span class="info-value">${senderDisplayName}</span>
+            </div>
+            <div class="info-row" style="margin-bottom: 0;">
+              <span class="info-label">Updated On:</span>
+              <span class="info-value">${changedAt} IST</span>
+            </div>
+            <div class="note-box">
+              No further action is required from you on this task. You may keep this email for your records.
+            </div>
+          </div>
+          <div class="cta-container">
+            <a href="${taskUrl}" class="cta-btn">Open TaskDesk &rarr;</a>
+          </div>
+        </div>
+        <div class="footer">
+          &copy; ${new Date().getFullYear()} CT University • TaskDesk Institutional Access
+        </div>
+      </div>
+    </body>
+    </html>
+  `;
+
+  try {
+    return await transporter.sendMail({
+      from: `"${senderDisplayName}" <${senderEmailAddress}>`,
+      replyTo: `"${senderDisplayName}" <${senderEmailAddress}>`,
+      to: toEmail,
+      subject,
+      html,
+    });
+  } catch (error) {
+    console.error(`Failed to send Task Reassigned email to ${toEmail}:`, error);
+  }
+};

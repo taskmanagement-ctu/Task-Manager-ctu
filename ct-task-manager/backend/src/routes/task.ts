@@ -98,7 +98,7 @@ router.post('/:id/request-extension', requestDeadlineExtension);
 router.patch('/:id/review-extension', authorizeRoles('super_admin', 'department_admin'), reviewDeadlineExtension);
 
 // @route   PATCH /api/tasks/:id/assign
-// @desc    Assign or unassign a task
+// @desc    Assign or reassign a task (emails previous assignee on reassignment)
 // @access  Super Admin, Department Admin
 router.patch('/:id/assign', authorizeRoles('super_admin', 'department_admin'), assignTask);
 
