@@ -10,6 +10,7 @@ import {
 import { useAuth } from '../context/AuthContext';
 import AccessRequestsTab from '../components/AccessRequestsTab';
 import PageSelector from '../components/PageSelector';
+import { TableSkeletonRows } from '../components/Skeleton';
 import { 
   Plus, 
   Trash2, 
@@ -1115,7 +1116,7 @@ const VerifiedUsersPage = () => {
         )}
 
         {loading ? (
-          <div className="vu-loading">Loading users...</div>
+          <TableSkeletonRows rows={6} cols={6} />
         ) : users.length === 0 && !isInlineAdding ? (
           <div className="vu-empty">
             No verified staff users found. {canAdd ? 'Click "+ Add User" above to add one directly.' : ''}

@@ -14,6 +14,7 @@ import { Link } from 'react-router-dom';
 import { calculateUrgency, getUrgencyLabel } from '../utils/taskUrgency';
 import TaskCard from '../components/TaskCard';
 import TaskModal from '../components/TaskModal';
+import { TaskCardSkeletonGrid } from '../components/Skeleton';
 import TaskCalendarModal from '../components/TaskCalendarModal';
 import TaskChatDrawer from '../components/TaskChatDrawer';
 import './StaffPage.css';
@@ -152,9 +153,7 @@ const StaffPage: React.FC = () => {
           </div>
 
           {loading ? (
-            <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              Loading tasks...
-            </div>
+            <TaskCardSkeletonGrid count={6} />
           ) : assembledTasks.length === 0 ? (
             <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
               No tasks found.

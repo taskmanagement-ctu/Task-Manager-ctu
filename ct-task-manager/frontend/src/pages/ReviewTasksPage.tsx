@@ -25,6 +25,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import TaskModal from '../components/TaskModal';
 import PageSelector from '../components/PageSelector';
+import { ReviewCardSkeletonList, ListRowSkeletons } from '../components/Skeleton';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import { areDepartmentsEqual } from '../utils/normalization';
 import './ReviewTasksPage.css';
@@ -131,9 +132,8 @@ const TaskDeliverablesList: React.FC<{ fileIds?: string[] }> = ({ fileIds }) => 
 
   if (loading) {
     return (
-      <div className="rt-deliv-loading">
-        <Loader2 size={13} className="animate-spin" />
-        <span>Loading attached deliverables...</span>
+      <div style={{ padding: '0.35rem 0' }}>
+        <ListRowSkeletons count={2} avatar={false} compact />
       </div>
     );
   }
@@ -605,10 +605,7 @@ const ReviewTasksPage: React.FC = () => {
       {/* Review Tasks List */}
       <div className="rt-list">
         {loading && tasks.length === 0 ? (
-          <div className="rt-loading-box">
-            <RotateCcw size={30} className="animate-spin" />
-            <p>Loading tasks for review...</p>
-          </div>
+          <ReviewCardSkeletonList count={3} />
         ) : tasks.length === 0 ? (
           <div className="rt-empty-state">
             <div className="rt-empty-icon">

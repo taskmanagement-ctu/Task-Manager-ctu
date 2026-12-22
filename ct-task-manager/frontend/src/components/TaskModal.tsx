@@ -5,6 +5,7 @@ import { calculateUrgency, getUrgencyColor, getUrgencyLabel } from '../utils/tas
 import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
 import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
+import { ListRowSkeletons } from './Skeleton';
 import './TaskModal.css';
 
 // Auto-compress image files to ~500KB max
@@ -188,9 +189,8 @@ const AttachmentList: React.FC<AttachmentListProps> = ({
   const content = (
     <div className="tm-file-items-list">
       {loading ? (
-        <div className="tm-file-loading-skeleton">
-          <Loader2 size={15} className="tm-spin" style={{ color: '#021c3b' }} />
-          <span>Loading attached files...</span>
+        <div style={{ padding: '0.25rem 0' }}>
+          <ListRowSkeletons count={2} avatar={false} compact />
         </div>
       ) : files.length === 0 ? (
         <span style={{ color: '#94a3b8', fontSize: '0.82rem' }}>No file details available</span>

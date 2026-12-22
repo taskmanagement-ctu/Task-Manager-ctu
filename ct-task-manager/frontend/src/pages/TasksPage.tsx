@@ -6,6 +6,7 @@ import TaskCard from '../components/TaskCard';
 import TaskModal from '../components/TaskModal';
 import CreateTaskView from '../components/CreateTaskView';
 import TaskChatDrawer from '../components/TaskChatDrawer';
+import { TaskCardSkeletonGrid } from '../components/Skeleton';
 import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2, LayoutGrid, Inbox, Send } from 'lucide-react';
 import { calculateUrgency } from '../utils/taskUrgency';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
@@ -1007,7 +1008,7 @@ const TasksPage: React.FC = () => {
         {error && <div className="error-message" style={{ marginBottom: '1rem' }}>{error}</div>}
 
         {loading ? (
-          <p>Loading tasks...</p>
+          <TaskCardSkeletonGrid count={6} />
         ) : displayTasks.length === 0 ? (
           <div className="card" style={{ textAlign: 'center', padding: '3rem 1rem' }}>
             <h3 style={{ color: '#666' }}>No tasks found</h3>

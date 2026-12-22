@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api, User, Department, SuperAdminInfo, UserPrivacyDetails } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { TableSkeletonRows, CardGridSkeleton, ListRowSkeletons, SkeletonBlock } from '../components/Skeleton';
 import { 
   Search, 
   MoreVertical, 
@@ -991,7 +992,9 @@ const UserManagementPage: React.FC = () => {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan={7} className="text-center py-4" style={{ padding: '2rem', color: '#6b7280' }}>Loading users...</td>
+                <td colSpan={7} style={{ padding: 0, border: 'none' }}>
+                  <TableSkeletonRows rows={6} cols={7} />
+                </td>
               </tr>
             ) : users.length === 0 ? (
               <tr>
@@ -1196,7 +1199,7 @@ const UserManagementPage: React.FC = () => {
       {/* --- MOBILE CARD VIEW --- */}
       <div className="um-mobile-cards">
         {loading ? (
-          <div style={{ padding: '2rem', textAlign: 'center', color: '#6b7280' }}>Loading users...</div>
+          <CardGridSkeleton count={4} />
         ) : users.length === 0 ? (
           <div className="um-mobile-empty">
             <UserIcon size={36} color="#94a3b8" />
@@ -1796,8 +1799,8 @@ const UserManagementPage: React.FC = () => {
               </label>
               
               {loadingCandidates ? (
-                <div style={{ padding: '0.75rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px', fontSize: '0.85rem', color: '#64748b' }}>
-                  Loading eligible users...
+                <div style={{ padding: '0.5rem', background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: '8px' }}>
+                  <ListRowSkeletons count={3} avatar={false} compact />
                 </div>
               ) : (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
@@ -2123,9 +2126,13 @@ const UserManagementPage: React.FC = () => {
               </div>
 
               {privacyLoading ? (
-                <div className="um-privacy-hero-loading">
-                  <Loader2 size={24} className="um-spin-icon" />
-                  <span>Decrypting confidential user card...</span>
+                <div className="um-privacy-hero-loading" style={{ flexDirection: 'row', alignItems: 'center', gap: '1rem', justifyContent: 'flex-start' }}>
+                  <SkeletonBlock width={62} height={62} circle />
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', flex: 1 }}>
+                    <SkeletonBlock width="58%" height={18} />
+                    <SkeletonBlock width="38%" height={12} />
+                    <SkeletonBlock width="46%" height={18} pill />
+                  </div>
                 </div>
               ) : privacyData ? (
                 <div className="um-privacy-hero-identity">

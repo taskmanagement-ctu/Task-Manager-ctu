@@ -12,6 +12,7 @@ import { calculateUrgency } from '../utils/taskUrgency';
 import TaskCard from '../components/TaskCard';
 import TaskModal from '../components/TaskModal';
 import TaskChatDrawer from '../components/TaskChatDrawer';
+import { TaskCardSkeletonGrid, ListRowSkeletons, SkeletonBlock } from '../components/Skeleton';
 import './AdminPage.css';
 
 const AdminPage: React.FC = () => {
@@ -101,7 +102,7 @@ const AdminPage: React.FC = () => {
               <PieChart className="admin-widget-icon" size={20} />
             </div>
             <div className="admin-widget-value">
-              {completionRate}% 
+              {loading ? <SkeletonBlock width={62} height={28} /> : `${completionRate}%`}
             </div>
             <div className="admin-widget-bars">
               <div className="admin-widget-bar" style={{ background: '#0f172a', width: `${completionRate}%` }}></div>
@@ -115,9 +116,9 @@ const AdminPage: React.FC = () => {
               <AlertCircle className="admin-widget-icon" size={20} color={highPriorityCount > 0 ? "#ef4444" : "#3b82f6"} />
             </div>
             <div className="admin-widget-value">
-              {activeTaskCount}
+              {loading ? <SkeletonBlock width={44} height={28} /> : activeTaskCount}
             </div>
-            <div className="admin-widget-sub">{highPriorityCount} High Priority</div>
+            <div className="admin-widget-sub">{loading ? <SkeletonBlock width={96} height={11} /> : `${highPriorityCount} High Priority`}</div>
             <div className="admin-widget-bars">
               {highPriorityCount > 0 && <div className="admin-widget-bar" style={{ background: '#ef4444', width: `${highPriorityPct}%` }}></div>}
               <div className="admin-widget-bar" style={{ background: '#3b82f6', flex: 1 }}></div>
@@ -135,7 +136,7 @@ const AdminPage: React.FC = () => {
               <Activity className="admin-widget-icon" size={20} color={pendingReviewCount > 0 ? "#f59e0b" : "#64748b"} />
             </div>
             <div className="admin-widget-value">
-              {pendingReviewCount}
+              {loading ? <SkeletonBlock width={44} height={28} /> : pendingReviewCount}
             </div>
             <div className="admin-widget-sub" style={{ color: '#2563eb', fontWeight: 600 }}>
               Need your approval &rarr;
@@ -162,9 +163,7 @@ const AdminPage: React.FC = () => {
           </div>
 
           {loading ? (
-            <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
-              Loading tasks...
-            </div>
+            <TaskCardSkeletonGrid count={6} />
           ) : assembledTasks.length === 0 ? (
             <div style={{ padding: '2.5rem', textAlign: 'center', color: '#64748b', background: '#fff', borderRadius: '12px', border: '1px solid #e2e8f0' }}>
               No tasks found.
@@ -201,7 +200,9 @@ const AdminPage: React.FC = () => {
 
           <div className="admin-team-list">
             {loading ? (
-              <p style={{ padding: '1rem', color: '#64748b' }}>Loading team...</p>
+              <div style={{ padding: '0.75rem' }}>
+                <ListRowSkeletons count={4} compact />
+              </div>
             ) : team.length === 0 ? (
               <p style={{ padding: '1rem', color: '#64748b' }}>No staff assigned.</p>
             ) : (

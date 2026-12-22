@@ -22,6 +22,7 @@ import {
   RefreshCw,
 } from 'lucide-react';
 import PageSelector from './PageSelector';
+import { TableSkeletonRows } from './Skeleton';
 import './AccessRequestsTab.css';
 
 interface AccessRequestsTabProps {
@@ -304,10 +305,7 @@ const AccessRequestsTab: React.FC<AccessRequestsTabProps> = ({
       {/* Requests Table */}
       <div className="art-table-card">
         {loading ? (
-          <div className="art-loading-state">
-            <Loader2 size={32} className="art-spin" />
-            <p>Loading access requests...</p>
-          </div>
+          <TableSkeletonRows rows={5} cols={6} />
         ) : requests.length === 0 ? (
           <div className="art-empty-state">
             <div className="art-empty-icon-wrap">

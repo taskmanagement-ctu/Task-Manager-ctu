@@ -13,6 +13,7 @@ import {
   exportNaacToExcel, exportNaacToPdf, 
   exportDepartmentToExcel, exportDepartmentToPdf 
 } from '../utils/naacExport';
+import { NaacDashboardSkeleton } from '../components/Skeleton';
 import './NaacDashboardPage.css';
 
 interface UserReport {
@@ -197,7 +198,7 @@ const NaacDashboardPage: React.FC = () => {
     );
   }, [data, breakdownSearch]);
 
-  if (loading) return <div className="naac-loading"><div className="naac-spinner" /><span>Loading NAAC Report & Leaderboard...</span></div>;
+  if (loading) return <NaacDashboardSkeleton />;
   if (error) return <div className="naac-error">{error}</div>;
 
   const getInitials = (name: string) => {

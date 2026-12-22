@@ -6,7 +6,6 @@ import {
   Clock, 
   ArrowRight, 
   Search, 
-  RotateCcw, 
   AlertCircle, 
   User as UserIcon, 
   X, 
@@ -19,6 +18,7 @@ import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import TaskModal from '../components/TaskModal';
 import PageSelector from '../components/PageSelector';
+import { ReviewCardSkeletonList } from '../components/Skeleton';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import './DeadlineRequestsPage.css';
 
@@ -298,10 +298,7 @@ const DeadlineRequestsPage: React.FC = () => {
       {/* Requests List */}
       <div className="dr-list">
         {loading && tasks.length === 0 ? (
-          <div style={{ textAlign: 'center', padding: '3.5rem', color: '#64748b' }}>
-            <RotateCcw size={28} className="animate-spin" style={{ margin: '0 auto 0.75rem' }} />
-            <p style={{ margin: 0, fontWeight: 600 }}>Loading deadline extension requests...</p>
-          </div>
+          <ReviewCardSkeletonList count={3} />
         ) : tasks.length === 0 ? (
           <div className="dr-empty-state">
             <div className="dr-empty-icon">

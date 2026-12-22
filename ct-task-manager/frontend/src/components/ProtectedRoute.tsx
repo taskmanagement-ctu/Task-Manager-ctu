@@ -1,6 +1,7 @@
 import React from 'react';
 import { Navigate, useLocation } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
+import { PageBootSkeleton } from './Skeleton';
 
 interface ProtectedRouteProps {
   children: React.ReactNode;
@@ -12,7 +13,7 @@ const ProtectedRoute: React.FC<ProtectedRouteProps> = ({ children, allowedRoles 
   const location = useLocation();
 
   if (loading) {
-    return <div className="page-container"><div className="vu-loading">Loading...</div></div>;
+    return <PageBootSkeleton />;
   }
 
   if (!isAuthenticated) {

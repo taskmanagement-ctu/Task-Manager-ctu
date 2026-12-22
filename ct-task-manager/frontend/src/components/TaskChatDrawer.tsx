@@ -24,6 +24,7 @@ import {
   Trash2
 } from 'lucide-react';
 import { api, Task, TaskComment, User } from '../services/api';
+import { ChatDrawerSkeleton } from './Skeleton';
 import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
 import './TaskChatDrawer.css';
 
@@ -572,10 +573,7 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
         {/* Chat Messages Body */}
         <div className="task-chat-body">
           {loading ? (
-            <div className="task-chat-loading-state">
-              <RefreshCw size={24} className="spinning" />
-              <p>Loading discussion...</p>
-            </div>
+            <ChatDrawerSkeleton />
           ) : displayedComments.length === 0 ? (
             <div className="task-chat-empty-state">
               <div className="empty-icon-circle">

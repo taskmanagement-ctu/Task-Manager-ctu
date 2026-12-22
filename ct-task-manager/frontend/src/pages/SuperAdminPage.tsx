@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import { calculateUrgency, getUrgencyColor } from '../utils/taskUrgency';
 import TaskModal from '../components/TaskModal';
 import TaskChatDrawer from '../components/TaskChatDrawer';
+import { SkeletonBlock, ListRowSkeletons, TableSkeletonRows } from '../components/Skeleton';
 import './SuperAdminDashboard.css';
 
 interface DashboardMetrics {
@@ -367,7 +368,7 @@ const SuperAdminPage: React.FC = () => {
             <ClipboardCheck size={16} />
             <span>Review Tasks</span>
             <span className={`sa-action-pill ${metrics.inReview > 0 ? 'highlight' : ''}`}>
-              {loading ? '—' : metrics.inReview}
+              {loading ? <SkeletonBlock width={18} height={12} pill /> : metrics.inReview}
             </span>
           </button>
 
@@ -379,7 +380,7 @@ const SuperAdminPage: React.FC = () => {
             <CalendarClock size={16} />
             <span>Deadline Requests</span>
             <span className={`sa-action-pill ${pendingDeadlineRequests > 0 ? 'warning' : ''}`}>
-              {loading ? '—' : pendingDeadlineRequests}
+              {loading ? <SkeletonBlock width={18} height={12} pill /> : pendingDeadlineRequests}
             </span>
           </button>
         </div>
@@ -398,8 +399,8 @@ const SuperAdminPage: React.FC = () => {
               <ClipboardList size={18} />
             </span>
           </div>
-          <div className="sa-kpi-value">{loading ? '...' : metrics.total}</div>
-          <div className="sa-kpi-meta">{loading ? '\u00A0' : `${metrics.inProgress} in progress`}</div>
+          <div className="sa-kpi-value">{loading ? <SkeletonBlock width={54} height={28} /> : metrics.total}</div>
+          <div className="sa-kpi-meta">{loading ? <SkeletonBlock width={92} height={11} /> : `${metrics.inProgress} in progress`}</div>
         </button>
 
         <button
@@ -413,8 +414,8 @@ const SuperAdminPage: React.FC = () => {
               <Clock size={18} />
             </span>
           </div>
-          <div className="sa-kpi-value">{loading ? '...' : metrics.pending}</div>
-          <div className="sa-kpi-meta">{loading ? '\u00A0' : `${pendingRate}% of total`}</div>
+          <div className="sa-kpi-value">{loading ? <SkeletonBlock width={48} height={28} /> : metrics.pending}</div>
+          <div className="sa-kpi-meta">{loading ? <SkeletonBlock width={82} height={11} /> : `${pendingRate}% of total`}</div>
         </button>
 
         <button
@@ -428,9 +429,9 @@ const SuperAdminPage: React.FC = () => {
               <ClipboardCheck size={18} />
             </span>
           </div>
-          <div className="sa-kpi-value">{loading ? '...' : metrics.inReview}</div>
+          <div className="sa-kpi-value">{loading ? <SkeletonBlock width={48} height={28} /> : metrics.inReview}</div>
           <div className="sa-kpi-meta">
-            {loading ? '\u00A0' : metrics.inReview > 0 ? 'Awaiting sign-off' : 'All caught up'}
+            {loading ? <SkeletonBlock width={96} height={11} /> : metrics.inReview > 0 ? 'Awaiting sign-off' : 'All caught up'}
           </div>
         </button>
 
@@ -445,8 +446,8 @@ const SuperAdminPage: React.FC = () => {
               <CheckCircle2 size={18} />
             </span>
           </div>
-          <div className="sa-kpi-value">{loading ? '...' : metrics.completed}</div>
-          <div className="sa-kpi-meta">{loading ? '\u00A0' : `${completionRate}% completion`}</div>
+          <div className="sa-kpi-value">{loading ? <SkeletonBlock width={54} height={28} /> : metrics.completed}</div>
+          <div className="sa-kpi-meta">{loading ? <SkeletonBlock width={92} height={11} /> : `${completionRate}% completion`}</div>
         </button>
 
         <button
@@ -460,9 +461,9 @@ const SuperAdminPage: React.FC = () => {
               <AlertTriangle size={18} />
             </span>
           </div>
-          <div className="sa-kpi-value">{loading ? '...' : metrics.overdue}</div>
+          <div className="sa-kpi-value">{loading ? <SkeletonBlock width={44} height={28} /> : metrics.overdue}</div>
           <div className="sa-kpi-meta">
-            {loading ? '\u00A0' : metrics.overdue >= 1 ? 'Needs attention' : 'No overdue tasks'}
+            {loading ? <SkeletonBlock width={94} height={11} /> : metrics.overdue >= 1 ? 'Needs attention' : 'No overdue tasks'}
           </div>
         </button>
       </section>
@@ -477,7 +478,7 @@ const SuperAdminPage: React.FC = () => {
                 <div className="sa-card-title-row">
                   <ShieldAlert size={18} className="sa-delegated-icon" />
                   <h2 className="sa-card-title">Tasks by Other Super Admins</h2>
-                  <span className="sa-count-pill">{loading ? '—' : delegatedCounts.all}</span>
+                  <span className="sa-count-pill">{loading ? <SkeletonBlock width={20} height={12} pill /> : delegatedCounts.all}</span>
                 </div>
 
                 <div className="sa-segmented-tabs" role="tablist" aria-label="Filter delegated tasks">
@@ -512,7 +513,11 @@ const SuperAdminPage: React.FC = () => {
               </div>
 
               <div className="sa-delegated-list">
-                {visibleDelegatedTasks.length === 0 ? (
+                {loading ? (
+                  <div style={{ padding: '0.5rem 0' }}>
+                    <ListRowSkeletons count={3} avatar={false} compact />
+                  </div>
+                ) : visibleDelegatedTasks.length === 0 ? (
                   <div className="sa-empty-state">
                     {delegatedTab === 'all'
                       ? 'No tasks have been created by delegated Super Admins yet.'
@@ -652,7 +657,13 @@ const SuperAdminPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRecentTasks.length > 0 ? (
+                  {loading ? (
+                    <tr>
+                      <td colSpan={4} style={{ padding: 0, border: 'none' }}>
+                        <TableSkeletonRows rows={5} cols={4} />
+                      </td>
+                    </tr>
+                  ) : filteredRecentTasks.length > 0 ? (
                     filteredRecentTasks.map(task => {
                       const urgency = calculateUrgency(task);
                       const urgencyColor = getUrgencyColor(urgency);
@@ -720,7 +731,11 @@ const SuperAdminPage: React.FC = () => {
               </div>
             </div>
 
-            {schoolsAttention.length === 0 ? (
+            {loading ? (
+              <div style={{ padding: '0.25rem 0' }}>
+                <ListRowSkeletons count={4} avatar={false} compact />
+              </div>
+            ) : schoolsAttention.length === 0 ? (
               <div className="sa-empty-state">
                 All schools are caught up on active tasks.
               </div>
@@ -772,7 +787,7 @@ const SuperAdminPage: React.FC = () => {
           <section className="sa-card">
             <div className="sa-card-header">
               <h2 className="sa-card-title">Task Status Breakdown</h2>
-              <span className="sa-subtle-label">{loading ? '—' : `${metrics.total} total`}</span>
+              <span className="sa-subtle-label">{loading ? <SkeletonBlock width={52} height={12} /> : `${metrics.total} total`}</span>
             </div>
 
             <div className="sa-breakdown-body">
@@ -802,7 +817,7 @@ const SuperAdminPage: React.FC = () => {
                   ))}
                 </svg>
                 <div className="sa-donut-center">
-                  <span className="sa-donut-pct">{loading ? '—' : `${completionRate}%`}</span>
+                  <span className="sa-donut-pct">{loading ? <SkeletonBlock width={46} height={22} /> : `${completionRate}%`}</span>
                   <span className="sa-donut-sub">Completed</span>
                 </div>
               </div>
@@ -822,7 +837,7 @@ const SuperAdminPage: React.FC = () => {
                       />
                       <span className="sa-legend-label">{item.label}</span>
                     </span>
-                    <span className="sa-legend-count">{loading ? '—' : item.value}</span>
+                    <span className="sa-legend-count">{loading ? <SkeletonBlock width={26} height={13} /> : item.value}</span>
                   </button>
                 ))}
                 {metrics.overdue > 0 && (
@@ -839,7 +854,7 @@ const SuperAdminPage: React.FC = () => {
                       <span className="sa-legend-label">Overdue</span>
                     </span>
                     <span className="sa-legend-count sa-legend-count-overdue">
-                      {loading ? '—' : metrics.overdue}
+                      {loading ? <SkeletonBlock width={24} height={13} /> : metrics.overdue}
                     </span>
                   </button>
                 )}

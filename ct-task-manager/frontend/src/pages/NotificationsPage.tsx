@@ -2,6 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { ListRowSkeletons } from '../components/Skeleton';
 import {
   Bell,
   CheckCircle2,
@@ -238,9 +239,8 @@ const NotificationsPage: React.FC = () => {
       {/* Notification List */}
       <div className="notif-list">
         {loading ? (
-          <div className="notif-loading">
-            <div className="notif-loading-spinner"></div>
-            <p>Loading notifications...</p>
+          <div style={{ padding: '0.5rem' }}>
+            <ListRowSkeletons count={6} />
           </div>
         ) : notifications.length === 0 ? (
           <div className="notif-empty">

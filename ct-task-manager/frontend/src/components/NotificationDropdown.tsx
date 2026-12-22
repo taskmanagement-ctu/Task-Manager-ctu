@@ -18,6 +18,7 @@ import {
   Edit2
 } from 'lucide-react';
 import { api } from '../services/api';
+import { ListRowSkeletons } from './Skeleton';
 import { useAuth } from '../context/AuthContext';
 import './NotificationDropdown.css';
 
@@ -307,9 +308,8 @@ export const NotificationDropdown: React.FC = () => {
           {/* List Area */}
           <div className="nd-list">
             {loading ? (
-              <div className="nd-loading">
-                <div className="nd-spinner" />
-                <span>Loading notifications...</span>
+              <div style={{ padding: '0.45rem' }}>
+                <ListRowSkeletons count={4} compact />
               </div>
             ) : notifications.length === 0 ? (
               <div className="nd-empty">

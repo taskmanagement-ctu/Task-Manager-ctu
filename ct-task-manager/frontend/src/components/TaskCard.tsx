@@ -4,6 +4,7 @@ import { api } from '../services/api';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyLabel, getUrgencyColor } from '../utils/taskUrgency';
 import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
+import { ListRowSkeletons } from './Skeleton';
 import './TaskCard.css';
 
 interface TaskCardProps {
@@ -765,9 +766,8 @@ const TaskCard: React.FC<TaskCardProps> = ({
               {isSubtasksOpen && (
                 <div className="tc-subtasks-drawer">
                   {loadingSubtasks ? (
-                    <div className="tc-subtasks-loading">
-                      <Loader2 size={13} className="tc-spinner" />
-                      <span>Loading subtasks...</span>
+                    <div style={{ padding: '0.35rem 0.25rem' }}>
+                      <ListRowSkeletons count={2} avatar={false} compact />
                     </div>
                   ) : subtasksList.length === 0 ? (
                     <div className="tc-subtasks-empty">

@@ -25,6 +25,7 @@ import DeptAdminLayout from '../components/DeptAdminLayout';
 import StaffLayout from '../components/StaffLayout';
 import SystemSettingsModal from '../components/SystemSettingsModal';
 import CompleteProfileModal from '../components/CompleteProfileModal';
+import { PageBootSkeleton } from '../components/Skeleton';
 
 /** Smart dispatcher for generic /tasks links (e.g. from notification emails) */
 const TaskRedirectHandler = () => {
@@ -32,7 +33,7 @@ const TaskRedirectHandler = () => {
   const location = useLocation();
 
   if (loading) {
-    return <div className="page-container"><div className="vu-loading">Loading...</div></div>;
+    return <PageBootSkeleton />;
   }
 
   if (!isAuthenticated) {

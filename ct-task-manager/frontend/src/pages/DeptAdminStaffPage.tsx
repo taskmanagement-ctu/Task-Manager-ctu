@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { api, User, Department } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { ListRowSkeletons, CardGridSkeleton } from '../components/Skeleton';
 import './DeptAdminStaffPage.css';
 
 const DeptAdminStaffPage: React.FC = () => {
@@ -261,8 +262,8 @@ const DeptAdminStaffPage: React.FC = () => {
           </div>
 
           {loading ? (
-            <div style={{ textAlign: 'center', padding: '3rem 1.5rem', color: '#64748b' }}>
-              Loading roster...
+            <div style={{ padding: '1.25rem 1.5rem' }}>
+              <ListRowSkeletons count={5} />
             </div>
           ) : filteredRoster.length === 0 ? (
             <div className="roster-empty-state">
@@ -406,7 +407,9 @@ const DeptAdminStaffPage: React.FC = () => {
                 <strong>Error: </strong> {errorMsg}
               </div>
             ) : loading ? (
-              <p style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#64748b' }}>Loading available staff...</p>
+              <div style={{ gridColumn: '1 / -1' }}>
+                <CardGridSkeleton count={6} />
+              </div>
             ) : filteredDirectory.length === 0 ? (
               <p style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#64748b' }}>
                 {directory.length === 0 

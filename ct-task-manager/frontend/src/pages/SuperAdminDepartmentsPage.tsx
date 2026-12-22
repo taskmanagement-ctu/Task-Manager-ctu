@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import { exportDepartments } from '../utils/generalExport';
+import { CardGridSkeleton } from '../components/Skeleton';
 
 const SuperAdminDepartmentsPage: React.FC = () => {
   const [departments, setDepartments] = useState<Department[]>([]);
@@ -215,7 +216,9 @@ const SuperAdminDepartmentsPage: React.FC = () => {
 
         <div className="dept-grid">
           {loading ? (
-            <p>Loading departments...</p>
+            <div style={{ gridColumn: '1 / -1' }}>
+              <CardGridSkeleton count={6} />
+            </div>
           ) : departments.length === 0 ? (
             <p className="text-muted" style={{ gridColumn: '1 / -1' }}>No departments found. Add one to get started.</p>
           ) : (

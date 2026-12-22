@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
+import { ProfileSkeleton } from '../components/Skeleton';
 import './ProfilePage.css';
 
 export const ProfilePage: React.FC = () => {
@@ -150,12 +151,7 @@ export const ProfilePage: React.FC = () => {
   };
 
   if (loading) {
-    return (
-      <div className="pp-loading-container">
-        <div className="pp-spinner" />
-        <p>Loading profile details...</p>
-      </div>
-    );
+    return <ProfileSkeleton />;
   }
 
   const user = profileData?.user || authUser;

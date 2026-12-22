@@ -5,6 +5,7 @@ import { Building, ShieldCheck, Mail, Phone, Search, Filter, X, Users, Shield, A
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import { exportStaffAssignments } from '../utils/generalExport';
 import { areDepartmentsEqual } from '../utils/normalization';
+import { CardGridSkeleton, SkeletonBlock } from '../components/Skeleton';
 
 const SuperAdminStaffAssignmentsPage: React.FC = () => {
   const [staff, setStaff] = useState<User[]>([]);
@@ -454,8 +455,8 @@ const SuperAdminStaffAssignmentsPage: React.FC = () => {
           <div className="saa-section">
             <div className="saa-card-list">
               {loading ? (
-                <div className="saa-loading-state">
-                  <p>Loading staff members...</p>
+                <div style={{ gridColumn: '1 / -1', width: '100%' }}>
+                  <CardGridSkeleton count={6} />
                 </div>
               ) : filteredStaff.length === 0 ? (
                 <div className="saa-empty-state">
@@ -782,8 +783,10 @@ const SuperAdminStaffAssignmentsPage: React.FC = () => {
                       </p>
 
                       {handoffPreviewLoading ? (
-                        <div style={{ fontSize: '0.8rem', color: '#92400e', marginBottom: '0.6rem' }}>
-                          Calculating tasks and team to hand over...
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.45rem', marginBottom: '0.6rem', padding: '0.6rem 0.75rem', background: '#fffbeb', borderRadius: '6px', border: '1px solid #fde68a' }}>
+                          <SkeletonBlock width="45%" height={12} />
+                          <SkeletonBlock width="88%" height={11} />
+                          <SkeletonBlock width="76%" height={11} />
                         </div>
                       ) : handoffPreview ? (
                         <div style={{ fontSize: '0.81rem', color: '#78350f', background: '#fffbeb', padding: '0.6rem 0.75rem', borderRadius: '6px', border: '1px solid #fde68a', marginBottom: '0.6rem', lineHeight: 1.55 }}>
