@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -6,7 +6,7 @@ import TaskCard from '../components/TaskCard';
 import TaskModal from '../components/TaskModal';
 import CreateTaskView from '../components/CreateTaskView';
 import TaskChatDrawer from '../components/TaskChatDrawer';
-import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2 } from 'lucide-react';
+import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2, LayoutGrid, Inbox, Send } from 'lucide-react';
 import { calculateUrgency } from '../utils/taskUrgency';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import PageSelector from '../components/PageSelector';
@@ -61,6 +61,18 @@ const TasksPage: React.FC = () => {
     assigned: number;
     created: number;
   } | null>(null);
+  const scopeTabsRef = useRef<HTMLDivElement>(null);
+  const scopeTabBtnRefs = useRef<Record<'all' | 'assigned' | 'created', HTMLButtonElement | null>>({
+    all: null,
+    assigned: null,
+    created: null,
+  });
+  const [scopeIndicator, setScopeIndicator] = useState<{ left: number; width: number; ready: boolean; animate: boolean }>({
+    left: 0,
+    width: 0,
+    ready: false,
+    animate: false,
+  });
 
   // View & Mobile Filter Controls
   const [forceExpandedAll, setForceExpandedAll] = useState<boolean | null>(null);
@@ -100,6 +112,41 @@ const TasksPage: React.FC = () => {
   const [isCreatingTask, setIsCreatingTask] = useState<boolean>(
     () => searchParams.get('create') === 'true'
   );
+
+  useLayoutEffect(() => {
+    if (user?.role !== 'department_admin' || isCreatingTask) return;
+    const container = scopeTabsRef.current;
+    const activeBtn = scopeTabBtnRefs.current[deptScope];
+    if (!container || !activeBtn) return;
+
+    const updateIndicator = (shouldAnimate: boolean) => {
+      setScopeIndicator((prev) => ({
+        left: activeBtn.offsetLeft,
+        width: activeBtn.offsetWidth,
+        ready: true,
+        animate: shouldAnimate && prev.ready,
+      }));
+    };
+
+    updateIndicator(true);
+
+    if (typeof ResizeObserver !== 'undefined') {
+      let isInitialObserve = true;
+      const ro = new ResizeObserver(() => {
+        if (isInitialObserve) {
+          isInitialObserve = false;
+          return;
+        }
+        updateIndicator(false);
+      });
+      ro.observe(container);
+      ro.observe(activeBtn);
+      return () => ro.disconnect();
+    }
+    const onResize = () => updateIndicator(false);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [deptScope, deptScopeCounts, user?.role, isCreatingTask]);
   const syncedUrlFiltersRef = useRef({
     status: searchParams.get('status') || 'All',
     priority: searchParams.get('priority') || 'All',
@@ -667,20 +714,37 @@ const TasksPage: React.FC = () => {
 
         {/* Department Admin Task Segregation Tabs */}
         {user?.role === 'department_admin' && (
-          <div className="tasks-dept-scope-tabs" role="tablist" aria-label="Filter department tasks by direction">
+          <div
+            ref={scopeTabsRef}
+            className="tasks-dept-scope-tabs"
+            role="tablist"
+            aria-label="Filter department tasks by direction"
+          >
+            <span
+              className={`tasks-dept-scope-indicator ${scopeIndicator.animate ? 'animate' : ''}`}
+              aria-hidden="true"
+              style={{
+                width: `${scopeIndicator.width}px`,
+                transform: `translate3d(${scopeIndicator.left}px, 0, 0)`,
+                opacity: scopeIndicator.ready ? 1 : 0,
+              }}
+            />
             <button
+              ref={(el) => { scopeTabBtnRefs.current.all = el; }}
               type="button"
               role="tab"
               aria-selected={deptScope === 'all'}
               className={`tasks-dept-scope-tab ${deptScope === 'all' ? 'active' : ''}`}
               onClick={() => handleDeptScopeChange('all')}
             >
+              <LayoutGrid size={14} className="tasks-dept-scope-icon" />
               <span>All Tasks</span>
               {deptScopeCounts && (
                 <span className="tasks-dept-scope-count">{deptScopeCounts.all}</span>
               )}
             </button>
             <button
+              ref={(el) => { scopeTabBtnRefs.current.assigned = el; }}
               type="button"
               role="tab"
               aria-selected={deptScope === 'assigned'}
@@ -688,12 +752,14 @@ const TasksPage: React.FC = () => {
               onClick={() => handleDeptScopeChange('assigned')}
               title="Tasks assigned to you or your department by Super Admin or other departments"
             >
+              <Inbox size={14} className="tasks-dept-scope-icon" />
               <span>Assigned to You</span>
               {deptScopeCounts && (
                 <span className="tasks-dept-scope-count">{deptScopeCounts.assigned}</span>
               )}
             </button>
             <button
+              ref={(el) => { scopeTabBtnRefs.current.created = el; }}
               type="button"
               role="tab"
               aria-selected={deptScope === 'created'}
@@ -701,6 +767,7 @@ const TasksPage: React.FC = () => {
               onClick={() => handleDeptScopeChange('created')}
               title="Tasks created by you or your department's previous admins"
             >
+              <Send size={14} className="tasks-dept-scope-icon" />
               <span>Created by You</span>
               {deptScopeCounts && (
                 <span className="tasks-dept-scope-count">{deptScopeCounts.created}</span>
@@ -983,7 +1050,7 @@ const TasksPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="tasks-grid">
+            <div key={deptScope} className="tasks-grid tasks-grid-animated">
               {displayTasks.map(task => (
                 <TaskCard
                   key={task._id}
