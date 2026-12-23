@@ -979,6 +979,478 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
   }
 };
 
+const authorizeTargetUserTasksAccess = async (
+  requester: any,
+  targetUserId: string
+): Promise<{ allowed: true; targetUser: any } | { allowed: false; status: number; message: string }> => {
+  if (!mongoose.Types.ObjectId.isValid(targetUserId) || targetUserId.length !== 24) {
+    return { allowed: false, status: 400, message: 'Invalid user ID.' };
+  }
+
+  const targetUser = await User.findById(targetUserId).select('-passwordHash').lean();
+  if (!targetUser) {
+    return { allowed: false, status: 404, message: 'User not found.' };
+  }
+
+  const requesterId = requester._id.toString();
+  const targetId = (targetUser as any)._id.toString();
+
+  if (requester.role === 'super_admin') {
+    const isPrimarySuperAdmin = requester.universityId === PRIMARY_SUPER_ADMIN_ID;
+    const isExecutiveAdminUser = requester.isExecutiveAdmin === true;
+    if (!isPrimarySuperAdmin && (targetUser as any).universityId === PRIMARY_SUPER_ADMIN_ID) {
+      return { allowed: false, status: 404, message: 'User not found.' };
+    }
+    if (!isPrimarySuperAdmin && !isExecutiveAdminUser && (targetUser as any).isExecutiveAdmin === true) {
+      return { allowed: false, status: 404, message: 'User not found.' };
+    }
+    return { allowed: true, targetUser };
+  }
+
+  if (requester.role === 'department_admin') {
+    if (targetId === requesterId) {
+      return { allowed: true, targetUser };
+    }
+    const isAssignedToMyTeam = await StaffAssignment.exists({
+      adminId: requester._id,
+      staffId: (targetUser as any)._id,
+      isActive: true,
+    });
+    if (!isAssignedToMyTeam) {
+      return {
+        allowed: false,
+        status: 403,
+        message: 'Forbidden. You can only view tasks of members assigned to your own team.',
+      };
+    }
+    return { allowed: true, targetUser };
+  }
+
+  // Staff may only query their own tasks
+  if (targetId !== requesterId) {
+    return {
+      allowed: false,
+      status: 403,
+      message: 'Forbidden. You do not have permission to view another user\'s tasks.',
+    };
+  }
+  return { allowed: true, targetUser };
+};
+
+const DEADLINE_SORT_MODES = new Set([
+  'deadline_nearest',
+  'deadline_farthest',
+  'overdue_most',
+  'overdue_least',
+]);
+
+const getStartOfDayWithTz = (date: Date, tzOffsetMinutes?: number): number => {
+  if (typeof tzOffsetMinutes === 'number' && Number.isFinite(tzOffsetMinutes)) {
+    // Convert UTC timestamp into user's local clock time (tzOffset = JS getTimezoneOffset(), e.g. -330 for IST)
+    const localMs = date.getTime() - tzOffsetMinutes * 60000;
+    const local = new Date(localMs);
+    local.setUTCHours(0, 0, 0, 0);
+    return local.getTime() + tzOffsetMinutes * 60000;
+  }
+  const d = new Date(date);
+  d.setHours(0, 0, 0, 0);
+  return d.getTime();
+};
+
+const getDeadlineDayDiffServer = (
+  deadlineVal: Date | string | null | undefined,
+  todayStartMs: number,
+  tzOffsetMinutes?: number
+): number | null => {
+  if (!deadlineVal) return null;
+  const d = new Date(deadlineVal);
+  if (isNaN(d.getTime())) return null;
+  const deadlineStartMs = getStartOfDayWithTz(d, tzOffsetMinutes);
+  return Math.round((deadlineStartMs - todayStartMs) / 86400000);
+};
+
+const sortLeanTasksByDeadlineMode = (
+  items: Array<{ _id: any; deadline?: any; createdAt?: any }>,
+  mode: string,
+  tzOffsetMinutes?: number
+) => {
+  const todayStartMs = getStartOfDayWithTz(new Date(), tzOffsetMinutes);
+
+  const getRank = (diff: number | null) => {
+    if (diff === null) return { group: 2, primary: 0 }; // Always bottom
+    if (mode === 'deadline_nearest') {
+      // Upcoming & Due Today (0, 1, 2, ...) first, then Overdue (-1, -2, -3, ...)
+      return diff >= 0
+        ? { group: 0, primary: diff }
+        : { group: 1, primary: Math.abs(diff) };
+    }
+    if (mode === 'deadline_farthest') {
+      // Upcoming & Due Today descending (30, 10, 1, 0) first, then Overdue (-1, -2, -3, ...)
+      return diff >= 0
+        ? { group: 0, primary: -diff }
+        : { group: 1, primary: Math.abs(diff) };
+    }
+    if (mode === 'overdue_most') {
+      // Most Overdue (-30, -10, -1) first, then Due Today & Upcoming (0, 1, 2, ...)
+      return diff < 0
+        ? { group: 0, primary: diff }
+        : { group: 1, primary: diff };
+    }
+    // overdue_least: Least Overdue (-1, -2, -10) first, then Due Today & Upcoming (0, 1, 2, ...)
+    return diff < 0
+      ? { group: 0, primary: -diff }
+      : { group: 1, primary: diff };
+  };
+
+  return [...items].sort((a, b) => {
+    const diffA = getDeadlineDayDiffServer(a.deadline, todayStartMs, tzOffsetMinutes);
+    const diffB = getDeadlineDayDiffServer(b.deadline, todayStartMs, tzOffsetMinutes);
+    const rankA = getRank(diffA);
+    const rankB = getRank(diffB);
+
+    if (rankA.group !== rankB.group) return rankA.group - rankB.group;
+    if (rankA.primary !== rankB.primary) return rankA.primary - rankB.primary;
+
+    // Tie-breaker 1: exact deadline timestamp within the same calendar day
+    if (diffA !== null && diffB !== null) {
+      const tsA = new Date(a.deadline).getTime();
+      const tsB = new Date(b.deadline).getTime();
+      if (tsA !== tsB) {
+        return mode === 'deadline_farthest' ? tsB - tsA : tsA - tsB;
+      }
+    }
+
+    // Tie-breaker 2: newest createdAt, then _id
+    const ca = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const cb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (ca !== cb) return cb - ca;
+    return String(b._id).localeCompare(String(a._id));
+  });
+};
+
+const executeFilteredTasksQuery = async (
+  baseQuery: any,
+  params: {
+    page: number;
+    limit: number;
+    search?: string;
+    status?: string;
+    overdue?: string;
+    workflow?: string;
+    reviewStage?: string;
+    taskType?: string;
+    sortBy?: string;
+    tzOffset?: number;
+    myReviewsOnly?: boolean;
+    user: any;
+  }
+) => {
+  const { page, limit, search, status, overdue, workflow, reviewStage, taskType, sortBy, tzOffset, myReviewsOnly, user } = params;
+  const query: any = { ...baseQuery };
+
+  if (status && status !== 'All') {
+    if (status === 'overdue') {
+      appendAndCondition(query, {
+        status: { $nin: OVERDUE_EXCLUDED_STATUSES },
+        deadline: { $lt: new Date() },
+      });
+    } else {
+      const statusList = status.split(',').map(s => s.trim()).filter(Boolean);
+      query.status = statusList.length > 1 ? { $in: statusList } : statusList[0];
+    }
+  }
+
+  if (overdue === 'true' && status !== 'overdue') {
+    appendAndCondition(query, {
+      status: { $nin: OVERDUE_EXCLUDED_STATUSES },
+      deadline: { $lt: new Date() },
+    });
+  }
+
+  if (workflow && workflow !== 'All') {
+    query.workflowType = workflow;
+  }
+
+  if (myReviewsOnly && user.role === 'department_admin') {
+    const pendingFilter = await buildDeptAdminPendingReviewFilter(user);
+    appendAndCondition(query, pendingFilter);
+  } else if (reviewStage && reviewStage !== 'All') {
+    if (reviewStage === 'Pending Review') {
+      query.status = 'submitted_for_review';
+    } else {
+      query.reviewStage = reviewStage;
+    }
+  }
+
+  if (taskType === 'main') {
+    query.isSubtask = false;
+  } else if (taskType === 'subtask') {
+    query.isSubtask = true;
+  }
+
+  const trimmedSearch = typeof search === 'string' ? search.trim() : '';
+  if (trimmedSearch) {
+    const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const searchRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
+    const cleanIdTerm = trimmedSearch.startsWith('#') ? trimmedSearch.slice(1).trim() : trimmedSearch;
+    const taskIdRegex = cleanIdTerm ? new RegExp(escapeRegex(cleanIdTerm), 'i') : searchRegex;
+
+    const matchingUsers = await User.find({ name: searchRegex }).select('_id');
+    const matchingUserIds = matchingUsers.map(u => u._id);
+
+    const searchCond: any = {
+      $or: [
+        { title: searchRegex },
+        { description: searchRegex },
+        { taskId: taskIdRegex },
+      ],
+    };
+
+    if (matchingUserIds.length > 0) {
+      searchCond.$or.push({ assignedTo: { $in: matchingUserIds } });
+      searchCond.$or.push({ delegatedTo: { $in: matchingUserIds } });
+      searchCond.$or.push({ coAssignees: { $in: matchingUserIds } });
+    }
+
+    appendAndCondition(query, searchCond);
+  }
+
+  const total = await Task.countDocuments(query);
+
+  let sortObj: any = { createdAt: -1 };
+  if (sortBy === 'createdAt_desc') sortObj = { createdAt: -1 };
+  else if (sortBy === 'createdAt_asc') sortObj = { createdAt: 1 };
+  else if (sortBy === 'deadline_asc') sortObj = { deadline: 1, createdAt: -1 };
+  else if (sortBy === 'deadline_desc') sortObj = { deadline: -1, createdAt: -1 };
+  else if (sortBy === 'title_asc') sortObj = { title: 1 };
+  else if (sortBy === 'title_desc') sortObj = { title: -1 };
+
+  const completedSortObj: any =
+    !sortBy || sortBy === 'createdAt_desc'
+      ? { completedAt: -1, updatedAt: -1, createdAt: -1 }
+      : sortObj;
+
+  const fetchBucketedTasks = async (q: any, skipCount: number, takeCount: number) => {
+    if (takeCount <= 0) return [];
+    if (query.status) {
+      const requestedStatuses = Array.isArray((query.status as any)?.$in)
+        ? (query.status as any).$in
+        : typeof query.status === 'string'
+          ? [query.status]
+          : [];
+      const isAllCompletedStatus =
+        requestedStatuses.length > 0 &&
+        requestedStatuses.every((s: string) => COMPLETED_TASK_STATUSES.includes(s));
+      const activeSort = isAllCompletedStatus ? completedSortObj : sortObj;
+      return populateTaskQuery(
+        Task.find(q).sort(activeSort).skip(skipCount).limit(takeCount)
+      );
+    }
+
+    const incompleteQuery = { $and: [q, { status: { $nin: COMPLETED_TASK_STATUSES } }] };
+    const completedQuery = { $and: [q, { status: { $in: COMPLETED_TASK_STATUSES } }] };
+
+    const incompleteCount = await Task.countDocuments(incompleteQuery);
+
+    if (skipCount >= incompleteCount) {
+      return populateTaskQuery(
+        Task.find(completedQuery)
+          .sort(completedSortObj)
+          .skip(skipCount - incompleteCount)
+          .limit(takeCount)
+      );
+    }
+
+    const incompleteSlice = await populateTaskQuery(
+      Task.find(incompleteQuery)
+        .sort(sortObj)
+        .skip(skipCount)
+        .limit(Math.min(takeCount, incompleteCount - skipCount))
+    );
+
+    const remaining = takeCount - incompleteSlice.length;
+    if (remaining <= 0) {
+      return incompleteSlice;
+    }
+
+    const completedSlice = await populateTaskQuery(
+      Task.find(completedQuery)
+        .sort(completedSortObj)
+        .skip(0)
+        .limit(remaining)
+    );
+
+    return [...incompleteSlice, ...completedSlice];
+  };
+
+  const cleanSearchId = trimmedSearch.startsWith('#') ? trimmedSearch.slice(1).trim() : trimmedSearch;
+  const isNumericSearch = /^\d+$/.test(cleanSearchId);
+  const offset = (page - 1) * limit;
+
+  let tasks: any[] = [];
+  if (sortBy && DEADLINE_SORT_MODES.has(sortBy)) {
+    const slimTasks = await Task.find(query).select('_id deadline createdAt').lean();
+    const sortedSlim = sortLeanTasksByDeadlineMode(slimTasks as any[], sortBy, tzOffset);
+    const pageIds = sortedSlim.slice(offset, offset + limit).map((t) => t._id);
+    if (pageIds.length > 0) {
+      const populatedDocs = await populateTaskQuery(Task.find({ _id: { $in: pageIds } }));
+      const docById = new Map<string, any>();
+      for (const doc of populatedDocs) {
+        docById.set(doc._id.toString(), doc);
+      }
+      tasks = pageIds.map((id) => docById.get(id.toString())).filter(Boolean);
+    }
+  } else if (isNumericSearch) {
+    const candidateIds = Array.from(
+      new Set([cleanSearchId, cleanSearchId.padStart(5, '0')])
+    );
+    const exactIdQuery = { $and: [query, { taskId: { $in: candidateIds } }] };
+    const exactIdMatches = await populateTaskQuery(
+      Task.find(exactIdQuery).sort(sortObj)
+    );
+
+    if (exactIdMatches.length > 0) {
+      const exactSlice = exactIdMatches.slice(offset, offset + limit);
+      const remainingNeeded = limit - exactSlice.length;
+
+      if (remainingNeeded > 0) {
+        const exactObjectIds = exactIdMatches.map((t: any) => t._id);
+        const restQuery = { $and: [query, { _id: { $nin: exactObjectIds } }] };
+        const restSkip = Math.max(0, offset - exactIdMatches.length);
+        const restMatches = await fetchBucketedTasks(restQuery, restSkip, remainingNeeded);
+        tasks = [...exactSlice, ...restMatches];
+      } else {
+        tasks = exactSlice;
+      }
+    } else {
+      tasks = await fetchBucketedTasks(query, offset, limit);
+    }
+  } else {
+    tasks = await fetchBucketedTasks(query, offset, limit);
+  }
+
+  const assembledTasks = await assembleSubtasksForTasks(tasks);
+  return {
+    tasks: assembledTasks,
+    pagination: { page, limit, total, totalPages: Math.ceil(total / limit) },
+  };
+};
+
+// GET /api/tasks/user/:userId
+export const getUserTasks = async (req: Request, res: Response) => {
+  try {
+    const { userId } = req.params;
+    const access = await authorizeTargetUserTasksAccess(req.user, userId);
+    if (!access.allowed) {
+      return res.status(access.status).json({ success: false, message: access.message });
+    }
+
+    const targetUser: any = access.targetUser;
+    const page = parseInt(req.query.page as string) || 1;
+    const limit = parseInt(req.query.limit as string) || 50;
+    const search = req.query.search as string;
+    const status = req.query.status as string;
+    const overdue = req.query.overdue as string;
+    const workflow = req.query.workflow as string;
+    const reviewStage = req.query.reviewStage as string;
+    const taskType = req.query.taskType as string;
+    const sortBy = req.query.sortBy as string;
+    const parsedTzOffset =
+      req.query.tzOffset !== undefined && req.query.tzOffset !== ''
+        ? parseInt(req.query.tzOffset as string, 10)
+        : undefined;
+    const tzOffset =
+      typeof parsedTzOffset === 'number' && Number.isFinite(parsedTzOffset)
+        ? parsedTzOffset
+        : undefined;
+
+    const baseUserQuery: any = {
+      $or: [
+        { assignedTo: targetUser._id },
+        { delegatedTo: targetUser._id },
+        { coAssignees: targetUser._id },
+      ],
+    };
+
+    const [activeAssignment, allUserTasksSlim, result] = await Promise.all([
+      StaffAssignment.findOne({ staffId: targetUser._id, isActive: true })
+        .populate('adminId', 'name universityId email department role')
+        .lean(),
+      Task.find(baseUserQuery).select('status deadline').lean(),
+      executeFilteredTasksQuery(baseUserQuery, {
+        page,
+        limit,
+        search,
+        status,
+        overdue,
+        workflow,
+        reviewStage,
+        taskType,
+        sortBy,
+        tzOffset,
+        user: req.user,
+      }),
+    ]);
+
+    const now = new Date();
+    const summary = {
+      total: allUserTasksSlim.length,
+      pending: 0,
+      inProgress: 0,
+      inReview: 0,
+      onHold: 0,
+      completed: 0,
+      rejected: 0,
+      overdue: 0,
+    };
+
+    for (const t of allUserTasksSlim as any[]) {
+      const s = t.status;
+      const isCompleted = COMPLETED_TASK_STATUSES.includes(s);
+      const isHeld = s === 'on_hold';
+      if (s === 'pending') summary.pending += 1;
+      else if (s === 'in_progress') summary.inProgress += 1;
+      else if (s === 'submitted_for_review') summary.inReview += 1;
+      else if (isHeld) summary.onHold += 1;
+      else if (isCompleted) summary.completed += 1;
+      else if (s === 'rejected') summary.rejected += 1;
+
+      if (!isCompleted && !isHeld && t.deadline && new Date(t.deadline) < now) {
+        summary.overdue += 1;
+      }
+    }
+
+    const adminInfo: any = (activeAssignment as any)?.adminId
+      ? {
+          assignmentId: (activeAssignment as any)._id,
+          adminId: (activeAssignment as any).adminId._id,
+          adminName: (activeAssignment as any).adminId.name,
+          adminUniversityId: (activeAssignment as any).adminId.universityId,
+          adminDepartment: (activeAssignment as any).adminId.department,
+        }
+      : null;
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        user: {
+          ...targetUser,
+          id: targetUser._id?.toString(),
+          isPrimarySuperAdmin: targetUser.universityId === PRIMARY_SUPER_ADMIN_ID,
+          isExecutiveAdmin: targetUser.isExecutiveAdmin === true,
+          assignedAdmin: adminInfo,
+        },
+        summary,
+        tasks: result.tasks,
+        pagination: result.pagination,
+      },
+    });
+  } catch (error) {
+    console.error('Error fetching user tasks:', error);
+    return res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
 // GET /api/tasks
 export const getTasks = async (req: Request, res: Response) => {
   try {
@@ -998,8 +1470,24 @@ export const getTasks = async (req: Request, res: Response) => {
     const query: any = {};
     const user = req.user;
 
+    // Enforce strict RBAC when querying a specific assignee's tasks
+    let specificAssigneeObjectId: mongoose.Types.ObjectId | null = null;
+    if (assignee && assignee !== 'All' && assignee !== 'Unassigned') {
+      const access = await authorizeTargetUserTasksAccess(user, assignee);
+      if (!access.allowed) {
+        return res.status(access.status).json({ success: false, message: access.message });
+      }
+      specificAssigneeObjectId = (access.targetUser as any)._id;
+    }
+
     // Build visibility query based on role
-    if (user.role === 'staff') {
+    if (specificAssigneeObjectId) {
+      query.$or = [
+        { assignedTo: specificAssigneeObjectId },
+        { delegatedTo: specificAssigneeObjectId },
+        { coAssignees: specificAssigneeObjectId },
+      ];
+    } else if (user.role === 'staff') {
       // Staff can see tasks assigned to them, delegated to them, or where they are in coAssignees
       query.$or = [
         { assignedTo: user._id },
@@ -1062,56 +1550,9 @@ export const getTasks = async (req: Request, res: Response) => {
       }
     }
 
-    // Filters
-    if (status && status !== 'All') {
-      if (status === 'overdue') {
-        appendAndCondition(query, {
-          status: { $nin: OVERDUE_EXCLUDED_STATUSES },
-          deadline: { $lt: new Date() }
-        });
-      } else {
-        const statusList = status.split(',').map(s => s.trim()).filter(Boolean);
-        query.status = statusList.length > 1 ? { $in: statusList } : statusList[0];
-      }
-    }
-
-    if (overdue === 'true' && status !== 'overdue') {
-      appendAndCondition(query, {
-        status: { $nin: OVERDUE_EXCLUDED_STATUSES },
-        deadline: { $lt: new Date() }
-      });
-    }
-    
-    if (workflow && workflow !== 'All') {
-      query.workflowType = workflow;
-    }
-    
-    const myReviewsOnly = req.query.myReviewsOnly === 'true';
-    if (myReviewsOnly && user.role === 'department_admin') {
-      const pendingFilter = await buildDeptAdminPendingReviewFilter(user);
-      appendAndCondition(query, pendingFilter);
-    } else if (reviewStage && reviewStage !== 'All') {
-      if (reviewStage === 'Pending Review') {
-        query.status = 'submitted_for_review';
-      } else {
-        query.reviewStage = reviewStage;
-      }
-    }
-    
-    if (taskType === 'main') {
-      query.isSubtask = false;
-    } else if (taskType === 'subtask') {
-      query.isSubtask = true;
-    }
-
-    if (assignee) {
-      if (assignee === 'Unassigned') {
-        query.assignedTo = null;
-        query.delegatedTo = null;
-      } else if (assignee !== 'All') {
-        const assigneeCond = { $or: [{ assignedTo: assignee }, { delegatedTo: assignee }, { coAssignees: assignee }] };
-        appendAndCondition(query, assigneeCond);
-      }
+    if (assignee === 'Unassigned') {
+      query.assignedTo = null;
+      query.delegatedTo = null;
     }
 
     if (department && department !== 'All') {
@@ -1127,147 +1568,33 @@ export const getTasks = async (req: Request, res: Response) => {
       appendAndCondition(query, deptCond);
     }
 
-    // Search
-    const trimmedSearch = typeof search === 'string' ? search.trim() : '';
-    if (trimmedSearch) {
-      const escapeRegex = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-      const searchRegex = new RegExp(escapeRegex(trimmedSearch), 'i');
-      const cleanIdTerm = trimmedSearch.startsWith('#') ? trimmedSearch.slice(1).trim() : trimmedSearch;
-      const taskIdRegex = cleanIdTerm ? new RegExp(escapeRegex(cleanIdTerm), 'i') : searchRegex;
-      
-      // Find users whose name matches the search term
-      const matchingUsers = await User.find({ name: searchRegex }).select('_id');
-      const matchingUserIds = matchingUsers.map(u => u._id);
-
-      const searchCond: any = {
-        $or: [
-          { title: searchRegex }, 
-          { description: searchRegex },
-          { taskId: taskIdRegex }
-        ]
-      };
-
-      if (matchingUserIds.length > 0) {
-        searchCond.$or.push({ assignedTo: { $in: matchingUserIds } });
-        searchCond.$or.push({ delegatedTo: { $in: matchingUserIds } });
-        searchCond.$or.push({ coAssignees: { $in: matchingUserIds } });
-      }
-      
-      appendAndCondition(query, searchCond);
-    }
-
-    const total = await Task.countDocuments(query);
-    
-    let sortObj: any = { createdAt: -1 }; // default: newest tasks first
-    if (sortBy === 'createdAt_desc') sortObj = { createdAt: -1 };
-    else if (sortBy === 'createdAt_asc') sortObj = { createdAt: 1 };
-    else if (sortBy === 'deadline_asc') sortObj = { deadline: 1, createdAt: -1 };
-    else if (sortBy === 'deadline_desc') sortObj = { deadline: -1, createdAt: -1 };
-    else if (sortBy === 'title_asc') sortObj = { title: 1 };
-    else if (sortBy === 'title_desc') sortObj = { title: -1 };
-
-    const completedSortObj: any =
-      !sortBy || sortBy === 'createdAt_desc'
-        ? { completedAt: -1, updatedAt: -1, createdAt: -1 }
-        : sortObj;
-
-    // Fetch tasks globally ordered with all incomplete tasks first and all completed tasks on the last page(s)
-    const fetchBucketedTasks = async (baseQuery: any, skipCount: number, takeCount: number) => {
-      if (takeCount <= 0) return [];
-      if (query.status) {
-        const requestedStatuses = Array.isArray((query.status as any)?.$in)
-          ? (query.status as any).$in
-          : typeof query.status === 'string'
-            ? [query.status]
-            : [];
-        const isAllCompletedStatus =
-          requestedStatuses.length > 0 &&
-          requestedStatuses.every((s: string) => COMPLETED_TASK_STATUSES.includes(s));
-        const activeSort = isAllCompletedStatus ? completedSortObj : sortObj;
-        return populateTaskQuery(
-          Task.find(baseQuery).sort(activeSort).skip(skipCount).limit(takeCount)
-        );
-      }
-
-      const incompleteQuery = { $and: [baseQuery, { status: { $nin: COMPLETED_TASK_STATUSES } }] };
-      const completedQuery = { $and: [baseQuery, { status: { $in: COMPLETED_TASK_STATUSES } }] };
-
-      const incompleteCount = await Task.countDocuments(incompleteQuery);
-
-      if (skipCount >= incompleteCount) {
-        return populateTaskQuery(
-          Task.find(completedQuery)
-            .sort(completedSortObj)
-            .skip(skipCount - incompleteCount)
-            .limit(takeCount)
-        );
-      }
-
-      const incompleteSlice = await populateTaskQuery(
-        Task.find(incompleteQuery)
-          .sort(sortObj)
-          .skip(skipCount)
-          .limit(Math.min(takeCount, incompleteCount - skipCount))
-      );
-
-      const remaining = takeCount - incompleteSlice.length;
-      if (remaining <= 0) {
-        return incompleteSlice;
-      }
-
-      const completedSlice = await populateTaskQuery(
-        Task.find(completedQuery)
-          .sort(completedSortObj)
-          .skip(0)
-          .limit(remaining)
-      );
-
-      return [...incompleteSlice, ...completedSlice];
-    };
-
-    const cleanSearchId = trimmedSearch.startsWith('#') ? trimmedSearch.slice(1).trim() : trimmedSearch;
-    const isNumericSearch = /^\d+$/.test(cleanSearchId);
-    const offset = (page - 1) * limit;
-
-    let tasks: any[] = [];
-    if (isNumericSearch) {
-      const candidateIds = Array.from(
-        new Set([cleanSearchId, cleanSearchId.padStart(5, '0')])
-      );
-      const exactIdQuery = { $and: [query, { taskId: { $in: candidateIds } }] };
-      const exactIdMatches = await populateTaskQuery(
-        Task.find(exactIdQuery).sort(sortObj)
-      );
-
-      if (exactIdMatches.length > 0) {
-        const exactSlice = exactIdMatches.slice(offset, offset + limit);
-        const remainingNeeded = limit - exactSlice.length;
-
-        if (remainingNeeded > 0) {
-          const exactObjectIds = exactIdMatches.map((t: any) => t._id);
-          const restQuery = { $and: [query, { _id: { $nin: exactObjectIds } }] };
-          const restSkip = Math.max(0, offset - exactIdMatches.length);
-          const restMatches = await fetchBucketedTasks(restQuery, restSkip, remainingNeeded);
-          tasks = [...exactSlice, ...restMatches];
-        } else {
-          tasks = exactSlice;
-        }
-      } else {
-        tasks = await fetchBucketedTasks(query, offset, limit);
-      }
-    } else {
-      tasks = await fetchBucketedTasks(query, offset, limit);
-    }
-
-    // Assemble subtasks for each task into a deck
-    const assembledTasks = await assembleSubtasksForTasks(tasks);
+    const myReviewsOnly = req.query.myReviewsOnly === 'true';
+    const parsedTzOffset =
+      req.query.tzOffset !== undefined && req.query.tzOffset !== ''
+        ? parseInt(req.query.tzOffset as string, 10)
+        : undefined;
+    const tzOffset =
+      typeof parsedTzOffset === 'number' && Number.isFinite(parsedTzOffset)
+        ? parsedTzOffset
+        : undefined;
+    const result = await executeFilteredTasksQuery(query, {
+      page,
+      limit,
+      search,
+      status,
+      overdue,
+      workflow,
+      reviewStage,
+      taskType,
+      sortBy,
+      tzOffset,
+      myReviewsOnly,
+      user,
+    });
 
     return res.status(200).json({
       success: true,
-      data: {
-        tasks: assembledTasks,
-        pagination: { page, limit, total, totalPages: Math.ceil(total / limit) }
-      }
+      data: result
     });
   } catch (error) {
     console.error('Error fetching tasks:', error);
@@ -1308,6 +1635,15 @@ export const getTaskById = async (req: Request, res: Response) => {
     let allowed = false;
 
     if (user.role === 'super_admin') {
+      const involvesVisibleTeamMember = (t: any) => {
+        const candidates = [
+          t.assignedTo,
+          t.delegatedTo,
+          ...(Array.isArray(t.coAssignees) ? t.coAssignees : []),
+        ].filter(Boolean);
+        return candidates.some((c: any) => c.role === 'staff' || c.role === 'department_admin');
+      };
+
       if (
         user.universityId === PRIMARY_SUPER_ADMIN_ID ||
         task.createdBy._id.toString() === user._id.toString() ||
@@ -1315,7 +1651,8 @@ export const getTaskById = async (req: Request, res: Response) => {
         (task.delegatedTo && task.delegatedTo._id.toString() === user._id.toString()) ||
         (Array.isArray(task.coAssignees) && task.coAssignees.some((ca: any) => (ca._id?.toString() || ca.toString()) === user._id.toString())) ||
         task.reviewStage === 'super_admin' ||
-        (task.currentReviewer && task.currentReviewer.toString() === user._id.toString())
+        (task.currentReviewer && task.currentReviewer.toString() === user._id.toString()) ||
+        involvesVisibleTeamMember(task)
       ) {
         allowed = true;
       } else if (task.isSubtask && task.parentTaskId) {

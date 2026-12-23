@@ -1,4 +1,5 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   Users, 
   Award, 
@@ -9,41 +10,60 @@ import {
   Phone,
   Building2,
   X,
-  RotateCcw
+  RotateCcw,
+  Lock
 } from 'lucide-react';
 import { api, User, Department } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import { ListRowSkeletons, CardGridSkeleton } from '../components/Skeleton';
+import PageSelector from '../components/PageSelector';
 import './DeptAdminStaffPage.css';
 
+type DirectoryPoolUser = User & { canRecruit?: boolean };
+
+const DIRECTORY_PAGE_SIZE = 24;
+
 const DeptAdminStaffPage: React.FC = () => {
+  const navigate = useNavigate();
   const { currentUser: user } = useAuth();
   const [roster, setRoster] = useState<any[]>([]);
-  const [directory, setDirectory] = useState<User[]>([]);
+  const [directory, setDirectory] = useState<DirectoryPoolUser[]>([]);
   const [departments, setDepartments] = useState<Department[]>([]);
+  const [poolDepartments, setPoolDepartments] = useState<string[]>([]);
+  const [directoryGlobalTotal, setDirectoryGlobalTotal] = useState<number>(0);
+  const [directoryTotal, setDirectoryTotal] = useState<number>(0);
+  const [directoryPage, setDirectoryPage] = useState<number>(1);
+  const [directoryTotalPages, setDirectoryTotalPages] = useState<number>(1);
   const [loading, setLoading] = useState(true);
+  const [directoryLoading, setDirectoryLoading] = useState(true);
   const [addingStaffId, setAddingStaffId] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [rosterSearch, setRosterSearch] = useState('');
   const [directorySearch, setDirectorySearch] = useState('');
+  const [debouncedDirectorySearch, setDebouncedDirectorySearch] = useState('');
   const [rosterDeptFilter, setRosterDeptFilter] = useState('All');
   const [directoryDeptFilter, setDirectoryDeptFilter] = useState('All');
+  const latestPoolRequestRef = useRef(0);
 
-  const fetchStaff = async () => {
+  useEffect(() => {
+    const trimmed = directorySearch.trim();
+    if (!trimmed) {
+      setDebouncedDirectorySearch('');
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedDirectorySearch(trimmed);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [directorySearch]);
+
+  const fetchRosterAndDepartments = useCallback(async () => {
     try {
       if (!user) return;
-      
-      // 1. Fetch current staff assignments
       const assignmentsRes = await api.getAdminAssignments(user.id);
       const assignments = assignmentsRes.data.assignments || [];
       setRoster(assignments.map((a: any) => a.staffId).filter(Boolean));
 
-      // 2. Fetch all unassigned staff users to populate directory
-      const usersRes = await api.getUsers({ role: 'staff', limit: 200, unassignedOnly: true, status: 'Active' });
-      let availableStaff = usersRes.data?.users || [];
-      setDirectory(availableStaff);
-
-      // 3. Fetch departments
       try {
         const deptRes = await api.getDepartments();
         if (deptRes.success && deptRes.data?.departments) {
@@ -52,44 +72,80 @@ const DeptAdminStaffPage: React.FC = () => {
       } catch (deptErr) {
         console.error('Failed to load departments', deptErr);
       }
-
     } catch (err: any) {
-      console.error('Failed to load staff data', err);
+      console.error('Failed to load roster data', err);
       setErrorMsg(err.message || 'Failed to load staff data');
     } finally {
       setLoading(false);
     }
-  };
+  }, [user]);
+
+  const fetchDirectoryPool = useCallback(async () => {
+    if (!user) return;
+    const requestId = ++latestPoolRequestRef.current;
+    try {
+      setDirectoryLoading(true);
+      setErrorMsg(null);
+      const poolRes = await api.getDirectoryPool({
+        department: directoryDeptFilter,
+        search: debouncedDirectorySearch || undefined,
+        page: directoryPage,
+        limit: DIRECTORY_PAGE_SIZE,
+      });
+      if (requestId !== latestPoolRequestRef.current) return;
+
+      const data = poolRes.data;
+      setDirectory(data?.users || []);
+      setDirectoryTotal(data?.pagination?.total ?? 0);
+      setDirectoryTotalPages(data?.pagination?.totalPages ?? 1);
+      setDirectoryGlobalTotal(data?.counts?.globalTotal ?? 0);
+      if (Array.isArray(data?.departments)) {
+        setPoolDepartments(data.departments);
+      }
+    } catch (err: any) {
+      if (requestId !== latestPoolRequestRef.current) return;
+      console.error('Failed to load directory pool', err);
+      setErrorMsg(err.message || 'Failed to load directory pool');
+    } finally {
+      if (requestId === latestPoolRequestRef.current) {
+        setDirectoryLoading(false);
+      }
+    }
+  }, [user, directoryDeptFilter, debouncedDirectorySearch, directoryPage]);
 
   useEffect(() => {
-    fetchStaff();
-  }, [user]);
+    fetchRosterAndDepartments();
+  }, [fetchRosterAndDepartments]);
+
+  useEffect(() => {
+    fetchDirectoryPool();
+  }, [fetchDirectoryPool]);
 
   const handleAddStaff = async (staffId: string) => {
     if (!user) return;
     try {
       setAddingStaffId(staffId);
       await api.createAssignment(user.id, staffId);
-      await fetchStaff();
-    } catch (err) {
+      await Promise.all([fetchRosterAndDepartments(), fetchDirectoryPool()]);
+    } catch (err: any) {
       console.error('Failed to add staff', err);
-      alert('Failed to add staff to roster.');
+      alert(err?.message || 'Failed to add staff to roster.');
     } finally {
       setAddingStaffId(null);
     }
   };
 
-  // Unique sorted list of departments for directory filter
+  // Unique sorted list of ALL university departments for Directory Pool filter
   const availableDirectoryDepartments = useMemo(() => {
     const set = new Set<string>();
     departments.forEach(d => {
       if (d.name && d.name.trim()) set.add(d.name.trim());
     });
-    directory.forEach(u => {
-      if (u.department && u.department.trim()) set.add(u.department.trim());
+    poolDepartments.forEach(name => {
+      if (name && name.trim()) set.add(name.trim());
     });
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [departments, directory]);
+  }, [departments, poolDepartments]);
 
   // Unique sorted list of departments for roster filter
   const availableRosterDepartments = useMemo(() => {
@@ -122,26 +178,20 @@ const DeptAdminStaffPage: React.FC = () => {
     return matchesSearch && matchesDept;
   });
 
-  const filteredDirectory = directory.filter(u => {
-    const term = directorySearch.trim().toLowerCase();
-    const matchesSearch = !term || (
-      (u.name && u.name.toLowerCase().includes(term)) ||
-      (u.email && u.email.toLowerCase().includes(term)) ||
-      (u.universityId && u.universityId.toLowerCase().includes(term)) ||
-      (u.department && u.department.toLowerCase().includes(term))
-    );
+  // Defensive dedupe against current roster (backend already excludes active StaffAssignments)
+  const rosterIdSet = useMemo(
+    () => new Set(roster.map((r) => String(r._id || r.id))),
+    [roster]
+  );
 
-    const matchesDept = 
-      directoryDeptFilter === 'All'
-        ? true
-        : directoryDeptFilter === 'Unassigned'
-          ? (!u.department || u.department.trim() === '' || u.department.toLowerCase() === 'unassigned')
-          : (u.department && u.department.toLowerCase() === directoryDeptFilter.toLowerCase());
-
-    return matchesSearch && matchesDept;
-  });
+  const filteredDirectory = useMemo(
+    () => directory.filter((u) => !rosterIdSet.has(String(u._id || u.id))),
+    [directory, rosterIdSet]
+  );
 
   const activeCount = roster.filter(r => r.isActive !== false).length;
+  const directoryStart = directoryTotal > 0 ? (directoryPage - 1) * DIRECTORY_PAGE_SIZE + 1 : 0;
+  const directoryEnd = Math.min(directoryPage * DIRECTORY_PAGE_SIZE, directoryTotal);
 
   return (
     <div className="dept-staff-container">
@@ -186,7 +236,7 @@ const DeptAdminStaffPage: React.FC = () => {
               <div className="overview-title">Directory Pool</div>
             </div>
             <div className="overview-value">
-              {directory.length}
+              {directoryGlobalTotal}
             </div>
             <div className="overview-sub">Available to recruit</div>
           </div>
@@ -282,11 +332,14 @@ const DeptAdminStaffPage: React.FC = () => {
                     <th>Staff Member</th>
                     <th>Role / Dept</th>
                     <th>Status</th>
+                    <th style={{ textAlign: 'right', width: '140px' }}>Actions</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {filteredRoster.map(staff => (
-                    <tr key={staff._id || staff.id}>
+                  {filteredRoster.map((staff) => {
+                    const staffId = staff._id || staff.id;
+                    return (
+                    <tr key={staffId}>
                       <td>
                         <div className="staff-member-col">
                           <div 
@@ -316,8 +369,21 @@ const DeptAdminStaffPage: React.FC = () => {
                           <div className="status-dot"></div> {staff.isActive !== false ? 'Active' : 'Inactive'}
                         </span>
                       </td>
+                      <td className="roster-actions-cell">
+                        <button
+                          type="button"
+                          className="roster-view-tasks-btn"
+                          onClick={() => navigate(`/admin/staff/${staffId}/tasks`)}
+                          title={`View all tasks assigned to ${staff.name}`}
+                          aria-label={`View tasks for ${staff.name}`}
+                        >
+                          <ClipboardList size={15} />
+                          <span>View Tasks</span>
+                        </button>
+                      </td>
                     </tr>
-                  ))}
+                  );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -331,19 +397,26 @@ const DeptAdminStaffPage: React.FC = () => {
               <h2 className="roster-title">
                 Directory Pool
                 <span style={{ fontSize: '0.85rem', fontWeight: 500, color: '#64748b', marginLeft: '0.5rem' }}>
-                  ({filteredDirectory.length}{filteredDirectory.length !== directory.length ? ` of ${directory.length}` : ''})
+                  ({directoryTotal})
                 </span>
               </h2>
-              <p style={{ color: '#64748b', fontSize: '0.875rem', marginTop: '0.25rem' }}>Available staff members you can recruit to your team.</p>
+              <p style={{ color: '#64748b', fontSize: '0.875rem', marginTop: '0.25rem' }}>
+                {directoryTotal > 0
+                  ? `Showing ${directoryStart}-${directoryEnd} of ${directoryTotal} eligible unassigned staff across ${directoryDeptFilter === 'All' ? 'all departments' : directoryDeptFilter === 'Unassigned' ? 'unassigned (no dept)' : directoryDeptFilter}.`
+                  : 'Available unassigned active staff across the university.'}
+              </p>
             </div>
             <div className="roster-controls">
-              {/* Department Filter (Where user specified in screenshot) */}
+              {/* Department Filter */}
               <div className="roster-filter-select-wrapper">
                 <Building2 size={15} className="roster-filter-icon" />
                 <select
                   className="roster-dept-select"
                   value={directoryDeptFilter}
-                  onChange={(e) => setDirectoryDeptFilter(e.target.value)}
+                  onChange={(e) => {
+                    setDirectoryDeptFilter(e.target.value);
+                    setDirectoryPage(1);
+                  }}
                   title="Filter directory by Department"
                 >
                   <option value="All">All Departments</option>
@@ -363,13 +436,20 @@ const DeptAdminStaffPage: React.FC = () => {
                   type="text" 
                   placeholder="Search university staff..." 
                   value={directorySearch}
-                  onChange={(e) => setDirectorySearch(e.target.value)}
+                  onChange={(e) => {
+                    setDirectorySearch(e.target.value);
+                    setDirectoryPage(1);
+                  }}
                 />
                 {directorySearch && (
                   <button
                     type="button"
                     className="roster-search-clear-btn"
-                    onClick={() => setDirectorySearch('')}
+                    onClick={() => {
+                      setDirectorySearch('');
+                      setDebouncedDirectorySearch('');
+                      setDirectoryPage(1);
+                    }}
                     title="Clear search"
                   >
                     <X size={14} />
@@ -385,6 +465,8 @@ const DeptAdminStaffPage: React.FC = () => {
                   onClick={() => {
                     setDirectoryDeptFilter('All');
                     setDirectorySearch('');
+                    setDebouncedDirectorySearch('');
+                    setDirectoryPage(1);
                   }}
                   title="Reset directory filters"
                 >
@@ -406,16 +488,16 @@ const DeptAdminStaffPage: React.FC = () => {
               <div style={{ gridColumn: '1 / -1', padding: '1rem', background: '#fee2e2', color: '#ef4444', borderRadius: '0.5rem' }}>
                 <strong>Error: </strong> {errorMsg}
               </div>
-            ) : loading ? (
+            ) : directoryLoading ? (
               <div style={{ gridColumn: '1 / -1' }}>
                 <CardGridSkeleton count={6} />
               </div>
             ) : filteredDirectory.length === 0 ? (
               <p style={{ gridColumn: '1 / -1', textAlign: 'center', color: '#64748b' }}>
-                {directory.length === 0 
+                {directoryGlobalTotal === 0 
                   ? 'No available staff found.'
                   : (directoryDeptFilter !== 'All' || directorySearch)
-                    ? 'No staff members match the selected filters.'
+                    ? 'No eligible unassigned staff match the selected filters.'
                     : 'No staff members match your search.'}
               </p>
             ) : (
@@ -474,26 +556,57 @@ const DeptAdminStaffPage: React.FC = () => {
                     </div>
                   </div>
                   <div style={{ padding: '1rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc' }}>
-                    <button 
-                      className="btn btn-primary" 
-                      style={{ 
-                        width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', 
-                        gap: '0.5rem', padding: '0.625rem', backgroundColor: '#3b82f6', 
-                        color: 'white', border: 'none', borderRadius: '0.375rem', fontWeight: 600,
-                        cursor: addingStaffId === (u.id || u._id) ? 'not-allowed' : 'pointer',
-                        opacity: addingStaffId === (u.id || u._id) ? 0.7 : 1
-                      }}
-                      disabled={addingStaffId === (u.id || u._id)}
-                      onClick={() => handleAddStaff(u.id || u._id || '')}
-                    >
-                      <UserPlus size={16} /> 
-                      {addingStaffId === (u.id || u._id) ? 'Adding...' : 'Add to Team'}
-                    </button>
+                    {u.canRecruit !== false ? (
+                      <button 
+                        className="btn btn-primary" 
+                        style={{ 
+                          width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', 
+                          gap: '0.5rem', padding: '0.625rem', backgroundColor: '#3b82f6', 
+                          color: 'white', border: 'none', borderRadius: '0.375rem', fontWeight: 600,
+                          cursor: addingStaffId === (u.id || u._id) ? 'not-allowed' : 'pointer',
+                          opacity: addingStaffId === (u.id || u._id) ? 0.7 : 1
+                        }}
+                        disabled={addingStaffId === (u.id || u._id)}
+                        onClick={() => handleAddStaff(u.id || u._id || '')}
+                      >
+                        <UserPlus size={16} /> 
+                        {addingStaffId === (u.id || u._id) ? 'Adding...' : 'Add to Team'}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled
+                        title="You can only recruit staff belonging to your own department"
+                        style={{
+                          width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center',
+                          gap: '0.45rem', padding: '0.625rem', backgroundColor: '#e2e8f0',
+                          color: '#64748b', border: '1px solid #cbd5e1', borderRadius: '0.375rem',
+                          fontWeight: 600, fontSize: '0.85rem', cursor: 'not-allowed'
+                        }}
+                      >
+                        <Lock size={14} />
+                        <span>Different Department</span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ))
             )}
           </div>
+
+          {!directoryLoading && directoryTotalPages > 1 && (
+            <div style={{ padding: '1rem 1.5rem', borderTop: '1px solid #e2e8f0', backgroundColor: '#f8fafc', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.75rem' }}>
+              <span style={{ fontSize: '0.85rem', color: '#64748b' }}>
+                Showing {directoryStart}-{directoryEnd} of {directoryTotal} eligible staff
+              </span>
+              <PageSelector
+                currentPage={directoryPage}
+                totalPages={directoryTotalPages}
+                onPageChange={(selectedPage) => setDirectoryPage(selectedPage)}
+                compact
+              />
+            </div>
+          )}
         </div>
 
       </div>

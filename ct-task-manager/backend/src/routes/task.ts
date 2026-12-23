@@ -2,6 +2,7 @@ import { Router } from 'express';
 import {
   createTask,
   getTasks,
+  getUserTasks,
   getTaskById,
   updateTask,
   assignTask,
@@ -66,6 +67,11 @@ router.get('/dept-dashboard-stats', authorizeRoles('department_admin', 'super_ad
 // @desc    Get deadline extension requests with status filtering
 // @access  Super Admin, Department Admin
 router.get('/deadline-requests', authorizeRoles('super_admin', 'department_admin'), getDeadlineRequests);
+
+// @route   GET /api/tasks/user/:userId
+// @desc    Get all tasks assigned to a specific user (Super Admin: any visible user; Dept Admin: own team only)
+// @access  Super Admin, Department Admin
+router.get('/user/:userId', authorizeRoles('super_admin', 'department_admin'), getUserTasks);
 
 // @route   GET /api/tasks
 // @desc    Get all visible tasks with filtering/pagination

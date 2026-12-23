@@ -196,3 +196,124 @@ export const getUrgencyLabel = (urgency: Urgency): string => {
     default: return '';
   }
 };
+
+export type DeadlineSortOption =
+  | 'default'
+  | 'deadline_nearest'
+  | 'deadline_farthest'
+  | 'overdue_most'
+  | 'overdue_least';
+
+export const DEADLINE_SORT_OPTIONS: ReadonlyArray<{ value: DeadlineSortOption; label: string }> = [
+  { value: 'default', label: 'Sort by Deadline (Default)' },
+  { value: 'deadline_nearest', label: 'Deadline: Nearest First' },
+  { value: 'deadline_farthest', label: 'Deadline: Farthest First' },
+  { value: 'overdue_most', label: 'Most Overdue First' },
+  { value: 'overdue_least', label: 'Least Overdue First' },
+];
+
+/**
+ * Returns calendar-day difference between task deadline and reference date (defaults to today).
+ * Positive = days left, 0 = due today, negative = days overdue, null = no valid deadline.
+ * Uses local start-of-day timestamps + Math.round to avoid time-of-day & DST off-by-one bugs.
+ */
+export const getDeadlineDayDiff = (
+  deadlineInput?: string | Date | null,
+  referenceDate: Date = new Date()
+): number | null => {
+  if (!deadlineInput) return null;
+  const deadline = new Date(deadlineInput);
+  if (isNaN(deadline.getTime())) return null;
+
+  const deadlineDay = new Date(deadline);
+  deadlineDay.setHours(0, 0, 0, 0);
+  const refDay = new Date(referenceDate);
+  refDay.setHours(0, 0, 0, 0);
+
+  return Math.round((deadlineDay.getTime() - refDay.getTime()) / (1000 * 60 * 60 * 24));
+};
+
+/**
+ * Formats deadline into human-readable days remaining / overdue text:
+ * - Future: "5 Days Left" / "1 Day Left"
+ * - Today: "Due Today"
+ * - Past: "3 Days Overdue" / "1 Day Overdue"
+ * - Missing: "No Deadline"
+ */
+export const formatDeadlineRemaining = (
+  deadlineInput?: string | Date | null,
+  referenceDate: Date = new Date()
+): { text: string; diffDays: number | null; category: 'upcoming' | 'today' | 'overdue' | 'none' } => {
+  const diffDays = getDeadlineDayDiff(deadlineInput, referenceDate);
+  if (diffDays === null) {
+    return { text: 'No Deadline', diffDays: null, category: 'none' };
+  }
+  if (diffDays === 0) {
+    return { text: 'Due Today', diffDays: 0, category: 'today' };
+  }
+  if (diffDays > 0) {
+    return {
+      text: `${diffDays} ${diffDays === 1 ? 'Day' : 'Days'} Left`,
+      diffDays,
+      category: 'upcoming',
+    };
+  }
+  const overdueDays = Math.abs(diffDays);
+  return {
+    text: `${overdueDays} ${overdueDays === 1 ? 'Day' : 'Days'} Overdue`,
+    diffDays,
+    category: 'overdue',
+  };
+};
+
+/**
+ * Sorts tasks by deadline days remaining or overdue across all statuses.
+ * Tasks without valid deadlines always appear at the bottom.
+ */
+export const sortTasksByDeadline = <
+  T extends { deadline?: string | Date | null; createdAt?: string | Date | null; _id?: string; id?: string }
+>(
+  tasks: T[],
+  sortOption: DeadlineSortOption,
+  referenceDate: Date = new Date()
+): T[] => {
+  if (sortOption === 'default') return [...tasks];
+
+  const getRank = (diff: number | null) => {
+    if (diff === null) return { group: 2, primary: 0 };
+    if (sortOption === 'deadline_nearest') {
+      return diff >= 0 ? { group: 0, primary: diff } : { group: 1, primary: Math.abs(diff) };
+    }
+    if (sortOption === 'deadline_farthest') {
+      return diff >= 0 ? { group: 0, primary: -diff } : { group: 1, primary: Math.abs(diff) };
+    }
+    if (sortOption === 'overdue_most') {
+      return diff < 0 ? { group: 0, primary: diff } : { group: 1, primary: diff };
+    }
+    // overdue_least
+    return diff < 0 ? { group: 0, primary: -diff } : { group: 1, primary: diff };
+  };
+
+  return [...tasks].sort((a, b) => {
+    const diffA = getDeadlineDayDiff(a.deadline, referenceDate);
+    const diffB = getDeadlineDayDiff(b.deadline, referenceDate);
+    const rankA = getRank(diffA);
+    const rankB = getRank(diffB);
+
+    if (rankA.group !== rankB.group) return rankA.group - rankB.group;
+    if (rankA.primary !== rankB.primary) return rankA.primary - rankB.primary;
+
+    if (diffA !== null && diffB !== null) {
+      const tsA = new Date(a.deadline as string | Date).getTime();
+      const tsB = new Date(b.deadline as string | Date).getTime();
+      if (tsA !== tsB) {
+        return sortOption === 'deadline_farthest' ? tsB - tsA : tsA - tsB;
+      }
+    }
+
+    const ca = a.createdAt ? new Date(a.createdAt).getTime() : 0;
+    const cb = b.createdAt ? new Date(b.createdAt).getTime() : 0;
+    if (ca !== cb) return cb - ca;
+    return String(b._id || b.id || '').localeCompare(String(a._id || a.id || ''));
+  });
+};

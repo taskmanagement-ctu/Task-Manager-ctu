@@ -52,9 +52,22 @@ const SuperAdminTeamPage: React.FC = () => {
       );
       setAssignments(activeAssignments);
 
-      // 2. Fetch all unassigned staff users to populate directory pool
-      const usersRes = await api.getUsers({ role: 'staff', limit: 200, unassignedOnly: true, status: 'Active' });
-      const availableStaff = usersRes.data?.users || [];
+      // 2. Fetch all unassigned active staff users to populate directory pool (paginate beyond 200)
+      const availableStaff: User[] = [];
+      let currentPage = 1;
+      let totalPages = 1;
+      do {
+        const usersRes = await api.getUsers({
+          role: 'staff',
+          page: currentPage,
+          limit: 1000,
+          unassignedOnly: true,
+          status: 'Active',
+        });
+        availableStaff.push(...(usersRes.data?.users || []));
+        totalPages = usersRes.data?.pagination?.totalPages || 1;
+        currentPage += 1;
+      } while (currentPage <= totalPages);
       setDirectory(availableStaff);
 
       // 3. Fetch departments for department filtering

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   getUsers,
+  getDirectoryPool,
   getUserStats,
   getUserById,
   updateUserAdmin,
@@ -42,6 +43,10 @@ router.post('/change-password', changePassword);
 // @route   PUT /api/users/complete-profile
 // @desc    Complete profile and optionally change password on first login
 router.put('/complete-profile', completeProfile);
+
+// @route   GET /api/users/directory-pool
+// @desc    Get eligible unassigned active staff for Directory Pool with department-wise and global counts
+router.get('/directory-pool', authorizeRoles('super_admin', 'department_admin'), getDirectoryPool);
 
 // @route   GET /api/users
 // @desc    Get all registered users with pagination & filtering

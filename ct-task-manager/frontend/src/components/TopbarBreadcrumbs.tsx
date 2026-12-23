@@ -45,13 +45,17 @@ export const TopbarBreadcrumbs: React.FC<TopbarBreadcrumbsProps> = ({
   // Find exact match or match base route
   let pageTitle = ROUTE_NAME_MAP[currentPath];
   if (!pageTitle) {
-    // Attempt fallback from path segment
-    const segments = currentPath.split('/').filter(Boolean);
-    if (segments.length > 0) {
-      const last = segments[segments.length - 1];
-      pageTitle = last.charAt(0).toUpperCase() + last.slice(1).replace(/-/g, ' ');
+    if (/^\/super-admin\/users\/[^/]+\/tasks$/.test(currentPath) || /^\/admin\/staff\/[^/]+\/tasks$/.test(currentPath)) {
+      pageTitle = 'User Tasks';
     } else {
-      pageTitle = 'Dashboard';
+      // Attempt fallback from path segment
+      const segments = currentPath.split('/').filter(Boolean);
+      if (segments.length > 0) {
+        const last = segments[segments.length - 1];
+        pageTitle = last.charAt(0).toUpperCase() + last.slice(1).replace(/-/g, ' ');
+      } else {
+        pageTitle = 'Dashboard';
+      }
     }
   }
 

@@ -7,8 +7,13 @@ import TaskModal from '../components/TaskModal';
 import CreateTaskView from '../components/CreateTaskView';
 import TaskChatDrawer from '../components/TaskChatDrawer';
 import { TaskCardSkeletonGrid } from '../components/Skeleton';
-import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2, LayoutGrid, Inbox, Send } from 'lucide-react';
-import { calculateUrgency } from '../utils/taskUrgency';
+import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2, LayoutGrid, Inbox, Send, RotateCcw } from 'lucide-react';
+import {
+  calculateUrgency,
+  DeadlineSortOption,
+  DEADLINE_SORT_OPTIONS,
+  sortTasksByDeadline,
+} from '../utils/taskUrgency';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import PageSelector from '../components/PageSelector';
 import { exportTasks } from '../utils/generalExport';
@@ -49,6 +54,12 @@ const TasksPage: React.FC = () => {
     () => searchParams.get('department') || 'All'
   ); // Department/School filter
   const [taskTypeFilter, setTaskTypeFilter] = useState('All');
+  const [deadlineSort, setDeadlineSort] = useState<DeadlineSortOption>(() => {
+    const raw = searchParams.get('sortBy');
+    return raw && DEADLINE_SORT_OPTIONS.some((o) => o.value === raw)
+      ? (raw as DeadlineSortOption)
+      : 'default';
+  });
   const [teamOnlyFilter, setTeamOnlyFilter] = useState(false); // Super Admin Team Tasks toggle
   const [delegatedAdminOnlyFilter, setDelegatedAdminOnlyFilter] = useState<boolean>(
     () => searchParams.get('delegatedAdminOnly') === 'true'
@@ -220,7 +231,8 @@ const TasksPage: React.FC = () => {
           teamOnly: teamOnlyFilter ? 'true' : undefined,
           delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
           overdue: priorityFilter === 'OVERDUE' ? 'true' : undefined,
-          sortBy: 'createdAt_desc',
+          sortBy: deadlineSort === 'default' ? 'createdAt_desc' : deadlineSort,
+          tzOffset: String(new Date().getTimezoneOffset()),
         };
 
         if (taskTypeFilter === 'All') {
@@ -373,7 +385,8 @@ const TasksPage: React.FC = () => {
         teamOnly: teamOnlyFilter ? 'true' : undefined,
         delegatedAdminOnly: delegatedAdminOnlyFilter ? 'true' : undefined,
         overdue: priorityFilter === 'OVERDUE' ? 'true' : undefined,
-        sortBy: 'createdAt_desc',
+        sortBy: deadlineSort === 'default' ? 'createdAt_desc' : deadlineSort,
+        tzOffset: String(new Date().getTimezoneOffset()),
         signal: controller.signal,
       });
       if (requestId !== latestRequestIdRef.current) return;
@@ -516,7 +529,7 @@ const TasksPage: React.FC = () => {
         loadDeptScopeCounts();
       }
     }
-  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, deptScope, isOverduePriorityFilter, user, debouncedSearch, isCreatingTask]);
+  }, [page, statusFilter, schoolFilter, taskTypeFilter, teamOnlyFilter, delegatedAdminOnlyFilter, deptScope, isOverduePriorityFilter, deadlineSort, user, debouncedSearch, isCreatingTask]);
 
   // Handle openTask / openChat from notification popup click
   useEffect(() => {
@@ -610,7 +623,11 @@ const TasksPage: React.FC = () => {
       return 3; // Description / assignee match
     };
 
-    // Default sort: Search relevance first (when searching), then Incomplete first, then newest createdAt
+    // Default sort: Search relevance first (when searching), then either deadline sort (across all statuses) or Incomplete first
+    if (deadlineSort !== 'default') {
+      return sortTasksByDeadline(filtered, deadlineSort);
+    }
+
     const completedStatuses = ['completed', 'approved'];
 
     filtered.sort((a, b) => {
@@ -824,10 +841,11 @@ const TasksPage: React.FC = () => {
                 (priorityFilter !== 'All' ? 1 : 0) +
                 (schoolFilter !== 'All' ? 1 : 0) +
                 (taskTypeFilter !== 'All' ? 1 : 0) +
+                (deadlineSort !== 'default' ? 1 : 0) +
                 (teamOnlyFilter ? 1 : 0)
               ) > 0 && (
                   <span className="mobile-filter-badge">
-                    {(priorityFilter !== 'All' ? 1 : 0) + (schoolFilter !== 'All' ? 1 : 0) + (taskTypeFilter !== 'All' ? 1 : 0) + (teamOnlyFilter ? 1 : 0)}
+                    {(priorityFilter !== 'All' ? 1 : 0) + (schoolFilter !== 'All' ? 1 : 0) + (taskTypeFilter !== 'All' ? 1 : 0) + (deadlineSort !== 'default' ? 1 : 0) + (teamOnlyFilter ? 1 : 0)}
                   </span>
                 )}
             </button>
@@ -954,6 +972,39 @@ const TasksPage: React.FC = () => {
               <option value="main">Main Task</option>
               <option value="subtask">Subtask</option>
             </select>
+
+            {/* 5. Sort by Deadline (Days Remaining / Overdue) */}
+            <select
+              className="tasks-filter-select"
+              aria-label="Sort by Deadline"
+              value={deadlineSort}
+              onChange={(e) => {
+                setDeadlineSort(e.target.value as DeadlineSortOption);
+                setPage(1);
+              }}
+              style={{ maxWidth: '210px' }}
+            >
+              {DEADLINE_SORT_OPTIONS.map((opt) => (
+                <option key={opt.value} value={opt.value}>
+                  {opt.label}
+                </option>
+              ))}
+            </select>
+
+            {deadlineSort !== 'default' && (
+              <button
+                type="button"
+                className="tasks-view-toggle-btn"
+                onClick={() => {
+                  setDeadlineSort('default');
+                  setPage(1);
+                }}
+                title="Reset to default task order"
+              >
+                <RotateCcw size={13} />
+                <span>Reset Sort</span>
+              </button>
+            )}
           </div>
         </div>
 

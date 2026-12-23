@@ -16,6 +16,7 @@ import {
   areDepartmentsEqual,
   findMatchingDepartment,
   formatDepartmentDisplayName,
+  normalizeDepartmentName,
 } from '../utils/normalization';
 import {
   sendRolePromotionEmail,
@@ -33,6 +34,32 @@ import {
   transferDepartmentAdminOwnership,
 } from '../services/departmentAdminHandoff';
 
+const escapeRegexStr = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+const buildDepartmentRegex = (rawDept: string): RegExp => {
+  const norm = normalizeDepartmentName(rawDept);
+  if (!norm) {
+    return new RegExp(`^${escapeRegexStr(rawDept.trim())}$`, 'i');
+  }
+  const tokens = norm.split(' ').filter(Boolean).map((tok) => {
+    if (tok === 'and') return '(?:&|and)';
+    if (tok === 'department') return '(?:dept\\.?|department)';
+    return escapeRegexStr(tok);
+  });
+  return new RegExp(`^\\s*${tokens.join('[\\s,.-]+')}\\s*$`, 'i');
+};
+
+const appendAndCondition = (query: any, condition: any) => {
+  if (query.$and) {
+    query.$and.push(condition);
+  } else if (query.$or) {
+    query.$and = [{ $or: query.$or }, condition];
+    delete query.$or;
+  } else {
+    Object.assign(query, condition);
+  }
+};
+
 // GET /api/users
 export const getUsers = async (req: Request, res: Response) => {
   try {
@@ -43,12 +70,43 @@ export const getUsers = async (req: Request, res: Response) => {
     const department = req.query.department as string;
     const status = req.query.status as string;
     const unassignedOnly = req.query.unassignedOnly === 'true';
+    const operator = (req as any).user;
 
     const query: any = {};
 
+    // Backend RBAC: Department Admins (without cross-dept task delegation privilege)
+    // may only list users belonging to their own department.
+    const isRestrictedDeptAdmin =
+      operator?.role === 'department_admin' && !operator?.canCreateSuperAdminTasks;
+
+    let effectiveDepartment = department;
+    if (isRestrictedDeptAdmin) {
+      const adminDept = (operator?.department || '').trim();
+      if (!adminDept) {
+        return res.status(200).json({
+          success: true,
+          data: {
+            users: [],
+            pagination: { page, limit, total: 0, totalPages: 0 },
+          },
+        });
+      }
+      if (
+        department &&
+        department !== 'All' &&
+        !areDepartmentsEqual(department, adminDept)
+      ) {
+        return res.status(403).json({
+          success: false,
+          message: 'Forbidden. You can only view users belonging to your own department.',
+        });
+      }
+      effectiveDepartment = adminDept;
+    }
+
     // Search
     if (search) {
-      const searchRegex = new RegExp(search, 'i');
+      const searchRegex = new RegExp(escapeRegexStr(search.trim()), 'i');
       query.$or = [
         { name: searchRegex },
         { email: searchRegex },
@@ -65,9 +123,9 @@ export const getUsers = async (req: Request, res: Response) => {
       }
     }
 
-    // Department filter
-    if (department && department !== 'All') {
-      if (department === 'Unassigned' || department === 'None') {
+    // Department filter (normalized for '&' vs 'and', 'Dept.' vs 'Department', spacing)
+    if (effectiveDepartment && effectiveDepartment !== 'All') {
+      if (effectiveDepartment === 'Unassigned' || effectiveDepartment === 'None') {
         const unassignedCondition = {
           $or: [
             { department: null },
@@ -75,17 +133,22 @@ export const getUsers = async (req: Request, res: Response) => {
             { department: { $exists: false } },
           ],
         };
-        if (query.$or) {
-          query.$and = [
-            { $or: query.$or },
-            unassignedCondition,
-          ];
-          delete query.$or;
-        } else {
-          query.$or = unassignedCondition.$or;
-        }
+        appendAndCondition(query, unassignedCondition);
       } else {
-        query.department = { $regex: new RegExp(`^${department.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`, 'i') };
+        const canonical = await resolveCanonicalDepartmentName(effectiveDepartment);
+        const deptStrings = Array.from(
+          new Set([effectiveDepartment.trim(), ...(canonical ? [canonical] : [])])
+        );
+        const regexList: RegExp[] = [buildDepartmentRegex(effectiveDepartment)];
+        if (canonical && canonical !== effectiveDepartment) {
+          regexList.push(buildDepartmentRegex(canonical));
+        }
+        appendAndCondition(query, {
+          $or: [
+            { department: { $in: deptStrings } },
+            ...regexList.map((rx) => ({ department: { $regex: rx } })),
+          ],
+        });
       }
     }
 
@@ -110,7 +173,6 @@ export const getUsers = async (req: Request, res: Response) => {
     }
 
     // Protection: Hide Primary Super Admin (10001) and Executive Admins from non-primary/unauthorized users
-    const operator = (req as any).user;
     const isPrimarySuperAdmin = operator?.universityId === PRIMARY_SUPER_ADMIN_ID;
     const isExecutiveAdminUser = operator?.isExecutiveAdmin === true;
 
@@ -123,15 +185,8 @@ export const getUsers = async (req: Request, res: Response) => {
     }
 
     if (exclusionConditions.length > 0) {
-      if (!query.$and) {
-        if (query.$or) {
-          query.$and = [{ $or: query.$or }, ...exclusionConditions];
-          delete query.$or;
-        } else {
-          query.$and = [...exclusionConditions];
-        }
-      } else {
-        query.$and.push(...exclusionConditions);
+      for (const cond of exclusionConditions) {
+        appendAndCondition(query, cond);
       }
     }
 
@@ -210,6 +265,160 @@ export const getUsers = async (req: Request, res: Response) => {
     });
   } catch (error) {
     console.error('Error fetching users:', error);
+    return res.status(500).json({ success: false, message: 'Server Error' });
+  }
+};
+
+// GET /api/users/directory-pool
+// Returns eligible unassigned active staff with DB-backed global & per-department counts.
+// Read-only visibility across departments for pool browsing; recruiting (POST /api/staff-assignments)
+// remains strictly restricted to the Department Admin's own department.
+export const getDirectoryPool = async (req: Request, res: Response) => {
+  try {
+    const page = Math.max(1, parseInt(req.query.page as string, 10) || 1);
+    const rawLimit = parseInt(req.query.limit as string, 10) || 24;
+    const limit = Math.min(Math.max(1, rawLimit), 1000);
+    const search = typeof req.query.search === 'string' ? req.query.search.trim() : '';
+    const department = typeof req.query.department === 'string' ? req.query.department.trim() : 'All';
+    const operator = (req as any).user;
+
+    // 1. Exclude anyone who currently holds an active StaffAssignment
+    const activeAssignments = await StaffAssignment.find({ isActive: true }).select('staffId').lean();
+    const assignedStaffIds = activeAssignments.map((a: any) => a.staffId);
+
+    const baseEligibleQuery: any = {
+      role: 'staff',
+      isActive: true,
+      _id: { $nin: assignedStaffIds },
+    };
+
+    // Hide Primary Super Admin / Executive Admins defensively
+    if (operator?.universityId !== PRIMARY_SUPER_ADMIN_ID) {
+      appendAndCondition(baseEligibleQuery, { universityId: { $ne: PRIMARY_SUPER_ADMIN_ID } });
+      if (!operator?.isExecutiveAdmin) {
+        appendAndCondition(baseEligibleQuery, { isExecutiveAdmin: { $ne: true } });
+      }
+    }
+
+    // 2. Load canonical departments and compute accurate DB-backed global & per-department counts
+    const [allDepts, eligibleSlim] = await Promise.all([
+      Department.find({}).select('name normalizedName code').lean(),
+      User.find(baseEligibleQuery).select('_id department').lean(),
+    ]);
+
+    const byDepartment: Record<string, number> = {};
+    const deptNameSet = new Set<string>();
+    for (const d of allDepts as any[]) {
+      if (d.name && d.name.trim()) {
+        deptNameSet.add(d.name.trim());
+        byDepartment[d.name.trim()] = 0;
+      }
+    }
+
+    let unassignedDeptCount = 0;
+    for (const u of eligibleSlim as any[]) {
+      const rawDept = (u.department || '').trim();
+      if (!rawDept || rawDept.toLowerCase() === 'unassigned') {
+        unassignedDeptCount += 1;
+        continue;
+      }
+      const matched = findMatchingDepartment(allDepts as any[], rawDept);
+      const canonical = matched ? matched.name : formatDepartmentDisplayName(rawDept);
+      deptNameSet.add(canonical);
+      byDepartment[canonical] = (byDepartment[canonical] || 0) + 1;
+    }
+
+    const globalTotal = eligibleSlim.length;
+    const sortedDepartments = Array.from(deptNameSet).sort((a, b) => a.localeCompare(b));
+
+    // 3. Apply department & search filters to the eligible pool query
+    const filteredQuery: any = {
+      ...baseEligibleQuery,
+      ...(baseEligibleQuery.$and ? { $and: [...baseEligibleQuery.$and] } : {}),
+    };
+
+    if (department && department !== 'All') {
+      if (department === 'Unassigned' || department === 'None') {
+        appendAndCondition(filteredQuery, {
+          $or: [
+            { department: null },
+            { department: '' },
+            { department: { $exists: false } },
+            { department: { $regex: /^\s*unassigned\s*$/i } },
+          ],
+        });
+      } else {
+        const matched = findMatchingDepartment(allDepts as any[], department);
+        const canonical = matched ? matched.name : formatDepartmentDisplayName(department);
+        const deptStrings = Array.from(new Set([department, canonical].filter(Boolean)));
+        const regexList: RegExp[] = [buildDepartmentRegex(department)];
+        if (canonical && canonical !== department) {
+          regexList.push(buildDepartmentRegex(canonical));
+        }
+        appendAndCondition(filteredQuery, {
+          $or: [
+            { department: { $in: deptStrings } },
+            ...regexList.map((rx) => ({ department: { $regex: rx } })),
+          ],
+        });
+      }
+    }
+
+    if (search) {
+      const rx = new RegExp(escapeRegexStr(search), 'i');
+      appendAndCondition(filteredQuery, {
+        $or: [
+          { name: rx },
+          { email: rx },
+          { universityId: rx },
+          { department: rx },
+        ],
+      });
+    }
+
+    const total = await User.countDocuments(filteredQuery);
+    const totalPages = Math.max(1, Math.ceil(total / limit));
+    const safePage = Math.min(page, totalPages);
+
+    const rawUsers = await User.find(filteredQuery)
+      .select('_id universityId name email phone department role isActive createdAt')
+      .sort({ name: 1, universityId: 1 })
+      .skip((safePage - 1) * limit)
+      .limit(limit)
+      .lean();
+
+    const isSuperAdmin = operator?.role === 'super_admin';
+    const operatorDept = (operator?.department || '').trim();
+
+    const users = (rawUsers as any[]).map((u) => ({
+      ...u,
+      id: u._id.toString(),
+      rosterStatus: 'unassigned',
+      canRecruit:
+        isSuperAdmin ||
+        Boolean(operatorDept && u.department && areDepartmentsEqual(operatorDept, u.department)),
+    }));
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        users,
+        pagination: {
+          page: safePage,
+          limit,
+          total,
+          totalPages: Math.ceil(total / limit),
+        },
+        counts: {
+          globalTotal,
+          unassignedDeptCount,
+          byDepartment,
+        },
+        departments: sortedDepartments,
+      },
+    });
+  } catch (error) {
+    console.error('Error fetching directory pool:', error);
     return res.status(500).json({ success: false, message: 'Server Error' });
   }
 };

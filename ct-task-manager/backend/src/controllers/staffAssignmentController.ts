@@ -2,6 +2,7 @@ import { Request, Response } from 'express';
 import StaffAssignment from '../models/StaffAssignment';
 import User from '../models/User';
 import { sendRosterAdditionEmail } from '../services/emailService';
+import { areDepartmentsEqual } from '../utils/normalization';
 
 // GET /api/staff-assignments
 // Super Admin only: gets all active and inactive assignments (or can filter)
@@ -52,6 +53,17 @@ export const createAssignment = async (req: Request, res: Response) => {
     if (!staff.isActive) return res.status(400).json({ success: false, message: 'Target staff is inactive.' });
     if (staff.role !== 'staff') {
       return res.status(400).json({ success: false, message: 'Target staff must have staff role.' });
+    }
+
+    // Department Admins may only add staff belonging to their own department
+    if (
+      req.user.role === 'department_admin' &&
+      (!req.user.department || !staff.department || !areDepartmentsEqual(req.user.department, staff.department))
+    ) {
+      return res.status(403).json({
+        success: false,
+        message: 'Forbidden. You can only add staff belonging to your own department.',
+      });
     }
 
     // Check if staff already has an active assignment

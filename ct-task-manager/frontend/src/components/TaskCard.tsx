@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Calendar, Clock, CheckCircle2, CornerDownRight, MessageSquare, ChevronDown, ChevronUp, ExternalLink, Plus, X, Check, Loader2, ListTree, Layers, Trash2, User, Users, Edit2, PencilLine, Play } from 'lucide-react';
 import { api } from '../services/api';
-import { calculateUrgency, getUrgencyCardStyle, getUrgencyLabel, getUrgencyColor } from '../utils/taskUrgency';
+import { calculateUrgency, getUrgencyCardStyle, getUrgencyLabel, getUrgencyColor, formatDeadlineRemaining } from '../utils/taskUrgency';
 import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ListRowSkeletons } from './Skeleton';
@@ -390,23 +390,14 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const completionTimeline = getCompletionTimeline();
 
   // Format deadline for UI
-  const formatDeadline = (dateString: string) => {
+  const formatDeadline = (dateString?: string | null) => {
+    if (!dateString) {
+      return 'No Deadline';
+    }
     if (isCompleted || isOnHold) {
       return formatDateDDMMYYYY(dateString);
     }
-
-    const deadline = new Date(dateString);
-    const now = new Date();
-    const diffTime = deadline.getTime() - now.getTime();
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-    if (diffDays < 0) {
-      return `${Math.abs(diffDays)} days ago`;
-    } else if (diffDays === 0) {
-      return 'Today';
-    } else {
-      return `In ${diffDays} days`;
-    }
+    return formatDeadlineRemaining(dateString).text;
   };
 
   const commentCount = task.comments?.length || 0;

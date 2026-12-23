@@ -773,6 +773,36 @@ export const api = {
   },
 
   /**
+   * Fetch eligible unassigned active staff for Directory Pool with DB-backed global & per-department counts.
+   */
+  getDirectoryPool: async (params?: {
+    page?: number;
+    limit?: number;
+    search?: string;
+    department?: string;
+  }): Promise<{
+    success: boolean;
+    data: {
+      users: Array<User & { canRecruit?: boolean }>;
+      pagination: Pagination;
+      counts: {
+        globalTotal: number;
+        unassignedDeptCount: number;
+        byDepartment: Record<string, number>;
+      };
+      departments: string[];
+    };
+  }> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.search) query.set('search', params.search);
+    if (params?.department) query.set('department', params.department);
+    const qs = query.toString();
+    return fetchWithAuth(`/api/users/directory-pool${qs ? `?${qs}` : ''}`);
+  },
+
+  /**
    * Get user statistics.
    */
   getUserStats: async (): Promise<{
@@ -1005,7 +1035,7 @@ export const api = {
     });
   },
 
-  getTasks: async (params: { page?: number; limit?: number; search?: string; status?: string; assignee?: string; sortBy?: string; workflow?: string; reviewStage?: string; myReviewsOnly?: string; deptScope?: 'all' | 'assigned' | 'created'; taskType?: string; department?: string; teamOnly?: string; delegatedAdminOnly?: string; overdue?: string; signal?: AbortSignal }): Promise<{ success: boolean; data: { tasks: any[]; pagination: Pagination } }> => {
+  getTasks: async (params: { page?: number; limit?: number; search?: string; status?: string; assignee?: string; sortBy?: string; tzOffset?: string; workflow?: string; reviewStage?: string; myReviewsOnly?: string; deptScope?: 'all' | 'assigned' | 'created'; taskType?: string; department?: string; teamOnly?: string; delegatedAdminOnly?: string; overdue?: string; signal?: AbortSignal }): Promise<{ success: boolean; data: { tasks: any[]; pagination: Pagination } }> => {
     const query = new URLSearchParams();
     if (params.page) query.set('page', String(params.page));
     if (params.limit) query.set('limit', String(params.limit));
@@ -1013,6 +1043,7 @@ export const api = {
     if (params.status) query.set('status', params.status);
     if (params.assignee) query.set('assignee', params.assignee);
     if (params.sortBy) query.set('sortBy', params.sortBy);
+    if (params.tzOffset !== undefined) query.set('tzOffset', params.tzOffset);
     if (params.workflow) query.set('workflow', params.workflow);
     if (params.reviewStage) query.set('reviewStage', params.reviewStage);
     if (params.myReviewsOnly) query.set('myReviewsOnly', params.myReviewsOnly);
@@ -1024,6 +1055,57 @@ export const api = {
     if (params.overdue) query.set('overdue', params.overdue);
 
     return fetchWithAuth(`/api/tasks?${query.toString()}`, params.signal ? { signal: params.signal } : {});
+  },
+
+  getUserTasks: async (
+    userId: string,
+    params?: {
+      page?: number;
+      limit?: number;
+      search?: string;
+      status?: string;
+      overdue?: string;
+      workflow?: string;
+      reviewStage?: string;
+      taskType?: string;
+      sortBy?: string;
+      tzOffset?: string;
+      signal?: AbortSignal;
+    }
+  ): Promise<{
+    success: boolean;
+    data: {
+      user: User;
+      summary: {
+        total: number;
+        pending: number;
+        inProgress: number;
+        inReview: number;
+        onHold: number;
+        completed: number;
+        rejected: number;
+        overdue: number;
+      };
+      tasks: any[];
+      pagination: Pagination;
+    };
+  }> => {
+    const query = new URLSearchParams();
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    if (params?.search) query.set('search', params.search);
+    if (params?.status) query.set('status', params.status);
+    if (params?.overdue) query.set('overdue', params.overdue);
+    if (params?.workflow) query.set('workflow', params.workflow);
+    if (params?.reviewStage) query.set('reviewStage', params.reviewStage);
+    if (params?.taskType) query.set('taskType', params.taskType);
+    if (params?.sortBy) query.set('sortBy', params.sortBy);
+    if (params?.tzOffset !== undefined) query.set('tzOffset', params.tzOffset);
+    const qs = query.toString();
+    return fetchWithAuth(
+      `/api/tasks/user/${encodeURIComponent(userId)}${qs ? `?${qs}` : ''}`,
+      params?.signal ? { signal: params.signal } : {}
+    );
   },
 
   getDeptDashboardStats: async (): Promise<{

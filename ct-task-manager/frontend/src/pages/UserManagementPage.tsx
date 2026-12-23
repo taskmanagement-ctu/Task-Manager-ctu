@@ -34,7 +34,8 @@ import {
   Calendar,
   Hash,
   Clock,
-  Check
+  Check,
+  ClipboardList
 } from 'lucide-react';
 import ExportDropdownMenu from '../components/ExportDropdownMenu';
 import PageSelector from '../components/PageSelector';
@@ -1118,6 +1119,17 @@ const UserManagementPage: React.FC = () => {
                             <span>User Privacy</span>
                           </button>
                         )}
+                        <button
+                          className="dropdown-item"
+                          onClick={() => {
+                            navigate(`/super-admin/users/${user.id || (user as any)._id}/tasks`);
+                            setActiveDropdown(null);
+                          }}
+                          title="View all tasks assigned to this user"
+                        >
+                          <ClipboardList size={15} color="#0284c7" />
+                          <span>View Tasks</span>
+                        </button>
                         {user.universityId !== '10001' && user.role !== 'super_admin' && user.isActive && (
                           <button 
                             className="dropdown-item" 
@@ -1328,6 +1340,17 @@ const UserManagementPage: React.FC = () => {
                         <span>User Privacy</span>
                       </button>
                     )}
+                    <button
+                      className="dropdown-item"
+                      onClick={() => {
+                        navigate(`/super-admin/users/${user.id || (user as any)._id}/tasks`);
+                        setActiveDropdown(null);
+                      }}
+                      title="View all tasks assigned to this user"
+                    >
+                      <ClipboardList size={15} color="#0284c7" />
+                      <span>View Tasks</span>
+                    </button>
                     {user.universityId !== '10001' && user.role !== 'super_admin' && user.isActive && (
                       <button 
                         className="dropdown-item" 

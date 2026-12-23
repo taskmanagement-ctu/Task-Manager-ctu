@@ -13,6 +13,7 @@ import SuperAdminDepartmentsPage from '../pages/SuperAdminDepartmentsPage';
 import SuperAdminTeamPage from '../pages/SuperAdminTeamPage';
 import DeptAdminStaffPage from '../pages/DeptAdminStaffPage';
 import TasksPage from '../pages/TasksPage';
+import UserTasksPage from '../pages/UserTasksPage';
 import DeadlineRequestsPage from '../pages/DeadlineRequestsPage';
 import ReviewTasksPage from '../pages/ReviewTasksPage';
 import NaacDashboardPage from '../pages/NaacDashboardPage';
@@ -73,6 +74,7 @@ const AppRouter = () => {
             }>
               <Route index element={<SuperAdminPage />} />
               <Route path="users" element={<UserManagementPage />} />
+              <Route path="users/:userId/tasks" element={<UserTasksPage />} />
               <Route path="verified-users" element={<VerifiedUsersPage />} />
               <Route path="team" element={<SuperAdminTeamPage />} />
               <Route path="staff-manage" element={<SuperAdminStaffAssignmentsPage />} />
@@ -95,6 +97,7 @@ const AppRouter = () => {
             }>
               <Route index element={<AdminPage />} />
               <Route path="staff" element={<DeptAdminStaffPage />} />
+              <Route path="staff/:userId/tasks" element={<UserTasksPage />} />
               <Route path="tasks" element={<TasksPage />} />
               <Route path="review-tasks" element={<ReviewTasksPage />} />
               <Route path="deadline-requests" element={<DeadlineRequestsPage />} />
