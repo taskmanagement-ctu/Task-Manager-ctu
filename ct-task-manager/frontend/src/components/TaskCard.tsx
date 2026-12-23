@@ -14,7 +14,6 @@ interface TaskCardProps {
   onEdit?: (task: any) => void;
   onCreateSubtask?: () => void;
   onOpenChat?: (task: any) => void;
-  forceExpanded?: boolean | null;
   forceOverdueStyle?: boolean;
   availableAssignees?: any[];
   onSubtaskCreated?: () => void;
@@ -42,7 +41,6 @@ const TaskCard: React.FC<TaskCardProps> = ({
   onEdit,
   onCreateSubtask: _onCreateSubtask,
   onOpenChat,
-  forceExpanded,
   forceOverdueStyle = false,
   availableAssignees = [],
   onSubtaskCreated,
@@ -175,13 +173,6 @@ const TaskCard: React.FC<TaskCardProps> = ({
       api.getTaskProgress(task._id).then(res => setProgress(res.data)).catch(console.error);
     }
   }, [task._id, task.isSubtask]);
-
-  // Sync with global Expand All / Collapse All state if controlled
-  useEffect(() => {
-    if (forceExpanded !== undefined && forceExpanded !== null) {
-      setIsExpanded(forceExpanded);
-    }
-  }, [forceExpanded]);
 
   const loadSubtasksList = async () => {
     if (task.isSubtask) return;
@@ -849,7 +840,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
                   <span className="tc-assignee-name" style={{ color: '#1d4ed8', fontWeight: 600 }}>
                     Team Task ({task.coAssignees?.length || 2} Staff)
                   </span>
-                  <span className="tc-assignee-id" style={{ maxWidth: '140px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  <span className="tc-assignee-id" style={{ whiteSpace: 'normal', wordBreak: 'break-word' }}>
                     {task.coAssignees?.map((ca: any) => ca.name?.split(' ')[0] || ca.universityId).join(', ')}
                   </span>
                 </div>

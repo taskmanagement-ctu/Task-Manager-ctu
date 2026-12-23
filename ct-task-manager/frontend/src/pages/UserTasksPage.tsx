@@ -13,8 +13,6 @@ import {
   Shield,
   ShieldCheck,
   User as UserIcon,
-  Maximize2,
-  Minimize2,
   SlidersHorizontal,
   ClipboardList,
   Lock,
@@ -102,7 +100,6 @@ const UserTasksPage: React.FC = () => {
   const [deadlineSort, setDeadlineSort] = useState<DeadlineSortOption>('default');
 
   // UI state
-  const [forceExpandedAll, setForceExpandedAll] = useState<boolean | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState(false);
   const [isPriorityMenuOpen, setIsPriorityMenuOpen] = useState(false);
   const priorityDropdownRef = useRef<HTMLDivElement>(null);
@@ -749,27 +746,6 @@ const UserTasksPage: React.FC = () => {
                 {totalFiltered > displayTasks.length ? ` of ${totalFiltered}` : ''} task
                 {displayTasks.length === 1 ? '' : 's'}
               </span>
-
-              <div className="tasks-view-actions">
-                <button
-                  type="button"
-                  className="tasks-view-toggle-btn"
-                  onClick={() => setForceExpandedAll((prev) => (prev === true ? false : true))}
-                  title={forceExpandedAll === true ? 'Collapse all task cards' : 'Expand all task cards'}
-                >
-                  {forceExpandedAll === true ? (
-                    <>
-                      <Minimize2 size={13} />
-                      <span>Collapse All</span>
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 size={13} />
-                      <span>Expand All</span>
-                    </>
-                  )}
-                </button>
-              </div>
             </div>
 
             <div className="tasks-grid tasks-grid-animated">
@@ -778,7 +754,6 @@ const UserTasksPage: React.FC = () => {
                   key={task._id}
                   task={task}
                   currentUser={currentUser}
-                  forceExpanded={forceExpandedAll}
                   forceOverdueStyle={statusFilter === 'overdue' || priorityFilter === 'OVERDUE'}
                   availableAssignees={availableAssignees}
                   onSubtaskCreated={() => loadUserTasks()}

@@ -113,6 +113,66 @@
   opacity: 1;
 }
 
+/* Department Admin Segregation Tabs */
+.rt-scope-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  align-self: flex-start;
+  flex-wrap: wrap;
+}
+
+.rt-scope-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.9rem;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: #64748b;
+  font-size: 0.84rem;
+  font-weight: 600;
+  font-family: inherit;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  white-space: nowrap;
+}
+
+.rt-scope-tab:hover {
+  color: #0f172a;
+}
+
+.rt-scope-tab.active {
+  background: #ffffff;
+  color: #021c3b;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08), 0 0 0 1px rgba(15, 23, 42, 0.05);
+}
+
+.rt-scope-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  height: 1.2rem;
+  padding: 0 0.38rem;
+  border-radius: 9999px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  background-color: rgba(148, 163, 184, 0.2);
+  color: #475569;
+  font-variant-numeric: tabular-nums;
+}
+
+.rt-scope-tab.active .rt-scope-count {
+  background-color: #eff6ff;
+  color: #1d4ed8;
+}
+
 /* Filter & Search Bar */
 .rt-controls-bar {
   background: #ffffff;

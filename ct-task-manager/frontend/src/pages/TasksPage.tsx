@@ -7,7 +7,7 @@ import TaskModal from '../components/TaskModal';
 import CreateTaskView from '../components/CreateTaskView';
 import TaskChatDrawer from '../components/TaskChatDrawer';
 import { TaskCardSkeletonGrid } from '../components/Skeleton';
-import { Search, Plus, SlidersHorizontal, Maximize2, Minimize2, LayoutGrid, Inbox, Send, RotateCcw } from 'lucide-react';
+import { Search, Plus, SlidersHorizontal, LayoutGrid, Inbox, Send, RotateCcw } from 'lucide-react';
 import {
   calculateUrgency,
   DeadlineSortOption,
@@ -87,7 +87,6 @@ const TasksPage: React.FC = () => {
   });
 
   // View & Mobile Filter Controls
-  const [forceExpandedAll, setForceExpandedAll] = useState<boolean | null>(null);
   const [showMobileFilters, setShowMobileFilters] = useState<boolean>(false);
   const [isPriorityMenuOpen, setIsPriorityMenuOpen] = useState<boolean>(false);
   const priorityDropdownRef = useRef<HTMLDivElement>(null);
@@ -1074,32 +1073,11 @@ const TasksPage: React.FC = () => {
               </div>
             )}
 
-            {/* View Controls Toolbar (Task count & Expand/Collapse All) */}
+            {/* View Controls Toolbar (Task count) */}
             <div className="tasks-toolbar">
               <span className="tasks-count-badge">
                 Showing <strong>{displayTasks.length}</strong> tasks
               </span>
-
-              <div className="tasks-view-actions">
-                <button
-                  type="button"
-                  className="tasks-view-toggle-btn"
-                  onClick={() => setForceExpandedAll(prev => prev === true ? false : true)}
-                  title={forceExpandedAll === true ? "Collapse all task cards" : "Expand all task cards"}
-                >
-                  {forceExpandedAll === true ? (
-                    <>
-                      <Minimize2 size={13} />
-                      <span>Collapse All</span>
-                    </>
-                  ) : (
-                    <>
-                      <Maximize2 size={13} />
-                      <span>Expand All</span>
-                    </>
-                  )}
-                </button>
-              </div>
             </div>
 
             <div key={deptScope} className="tasks-grid tasks-grid-animated">
@@ -1108,7 +1086,6 @@ const TasksPage: React.FC = () => {
                   key={task._id}
                   task={task}
                   currentUser={user}
-                  forceExpanded={forceExpandedAll}
                   forceOverdueStyle={statusFilter === 'overdue' || priorityFilter === 'OVERDUE'}
                   availableAssignees={availableAssignees}
                   onSubtaskCreated={loadTasks}

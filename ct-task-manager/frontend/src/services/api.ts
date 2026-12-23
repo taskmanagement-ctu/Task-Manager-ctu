@@ -1422,5 +1422,124 @@ export const api = {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(settings),
     });
-  }
+  },
+
+  // ─── Employee Replacement & Bulk Task Transfer ────────────────
+
+  getReplacementCandidates: async (includeInactive = true): Promise<{
+    success: boolean;
+    data: { users: User[] };
+  }> => {
+    const qs = includeInactive ? '?includeInactive=true' : '';
+    return fetchWithAuth(`/api/employee-replacements/candidates${qs}`);
+  },
+
+  previewEmployeeReplacement: async (
+    oldEmployeeId: string,
+    newEmployeeId?: string,
+    selectionScope?: 'all' | 'selected'
+  ): Promise<{
+    success: boolean;
+    data: {
+      oldEmployee: User;
+      newEmployee: User | null;
+      totalTasks: number;
+      subtasksCount: number;
+      statusCounts: {
+        pending: number;
+        in_progress: number;
+        submitted_for_review: number;
+        completed: number;
+        approved: number;
+        rejected: number;
+        on_hold: number;
+      };
+      roleBreakdown: {
+        assignedTo: number;
+        delegatedTo: number;
+        coAssignee: number;
+      };
+      validationError: string | null;
+      tasks: Array<{
+        _id: string;
+        taskId: string;
+        title: string;
+        status: string;
+        isSubtask: boolean;
+        department: string | null;
+        assignmentMode: string;
+        deadline: string;
+        createdByName: string | null;
+        submittedByName: string | null;
+        inAssignedTo: boolean;
+        inDelegatedTo: boolean;
+        inCoAssignees: boolean;
+      }>;
+      tasksTruncated: boolean;
+    };
+  }> => {
+    const query = new URLSearchParams({ oldEmployeeId });
+    if (newEmployeeId) query.set('newEmployeeId', newEmployeeId);
+    if (selectionScope) query.set('selectionScope', selectionScope);
+    return fetchWithAuth(`/api/employee-replacements/preview?${query.toString()}`);
+  },
+
+  executeEmployeeReplacement: async (payload: {
+    oldEmployeeId: string;
+    newEmployeeId: string;
+    transferMode: 'replace_remove' | 'keep_both';
+    reason: string;
+    selectionScope?: 'all' | 'selected';
+    selectedTaskIds?: string[];
+  }): Promise<{
+    success: boolean;
+    message: string;
+    data: {
+      replacement: any;
+      result: { totalMatched: number; succeeded: number; failed: number; skipped: number };
+    };
+  }> => {
+    return fetchWithAuth('/api/employee-replacements', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getEmployeeReplacements: async (params?: { status?: string; page?: number; limit?: number }): Promise<{
+    success: boolean;
+    data: { replacements: any[]; pagination: Pagination };
+  }> => {
+    const query = new URLSearchParams();
+    if (params?.status) query.set('status', params.status);
+    if (params?.page) query.set('page', String(params.page));
+    if (params?.limit) query.set('limit', String(params.limit));
+    const qs = query.toString();
+    return fetchWithAuth(`/api/employee-replacements${qs ? `?${qs}` : ''}`);
+  },
+
+  getEmployeeReplacementById: async (id: string): Promise<{
+    success: boolean;
+    data: { replacement: any };
+  }> => {
+    return fetchWithAuth(`/api/employee-replacements/${encodeURIComponent(id)}`);
+  },
+
+  reverseEmployeeReplacement: async (
+    id: string,
+    reason?: string
+  ): Promise<{
+    success: boolean;
+    message: string;
+    data: {
+      replacement: any;
+      reversalSummary: { total: number; reverted: number; skippedChanged: number; failed: number };
+    };
+  }> => {
+    return fetchWithAuth(`/api/employee-replacements/${encodeURIComponent(id)}/reverse`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ reason }),
+    });
+  },
 };

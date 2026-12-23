@@ -12,7 +12,8 @@ import {
   CalendarClock,
   ClipboardCheck,
   Menu,
-  X
+  X,
+  ArrowRightLeft
 } from 'lucide-react';
 import './SuperAdminLayout.css';
 import UserProfileDropdown from './UserProfileDropdown';
@@ -195,6 +196,9 @@ const SuperAdminLayout: React.FC = () => {
           </NavLink>
           <NavLink to="/super-admin/staff-manage" className={({ isActive }) => `sa-nav-item ${isActive ? 'active' : ''}`} onClick={() => setIsMobileSidebarOpen(false)}>
             <UserPlus size={18} /> Manage Staff
+          </NavLink>
+          <NavLink to="/super-admin/employee-replacement" className={({ isActive }) => `sa-nav-item ${isActive ? 'active' : ''}`} onClick={() => setIsMobileSidebarOpen(false)}>
+            <ArrowRightLeft size={18} /> Task Reassignment
           </NavLink>
           <NavLink to="/super-admin/departments" className={({ isActive }) => `sa-nav-item ${isActive ? 'active' : ''}`} onClick={() => setIsMobileSidebarOpen(false)}>
             <Building size={18} /> Departments

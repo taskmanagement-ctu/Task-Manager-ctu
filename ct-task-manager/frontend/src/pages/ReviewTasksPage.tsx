@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { 
   ClipboardCheck, 
   CheckCircle2, 
@@ -19,7 +20,10 @@ import {
   File as FileIcon,
   Loader2,
   X,
-  Users
+  Users,
+  LayoutGrid,
+  Inbox,
+  Send
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -190,11 +194,22 @@ const TaskDeliverablesList: React.FC<{ fileIds?: string[] }> = ({ fileIds }) => 
 
 const ReviewTasksPage: React.FC = () => {
   const { currentUser } = useAuth();
+  const [searchParams, setSearchParams] = useSearchParams();
   
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [successBanner, setSuccessBanner] = useState<string | null>(null);
+
+  const [deptScope, setDeptScope] = useState<'all' | 'assigned' | 'created'>(() => {
+    const raw = searchParams.get('scope');
+    return raw === 'assigned' || raw === 'created' ? raw : 'all';
+  });
+  const [scopePendingCounts, setScopePendingCounts] = useState<{
+    all: number;
+    assigned: number;
+    created: number;
+  } | null>(null);
 
   const [activeTab, setActiveTab] = useState<'pending' | 'approved' | 'rejected' | 'all'>('pending');
   const [search, setSearch] = useState('');
@@ -230,14 +245,25 @@ const ReviewTasksPage: React.FC = () => {
   const fetchCounts = useCallback(async () => {
     try {
       const isDeptAdmin = currentUser?.role === 'department_admin';
-      const [pendRes, appRes, rejRes] = await Promise.all([
+      const scopeParam = isDeptAdmin && deptScope !== 'all' ? deptScope : undefined;
+      const [pendRes, appRes, rejRes, allPendRes, assignedPendRes, createdPendRes] = await Promise.all([
         api.getTasks({
           status: 'submitted_for_review',
           myReviewsOnly: isDeptAdmin ? 'true' : undefined,
+          deptScope: scopeParam,
           limit: 1
         }),
-        api.getTasks({ status: 'approved', limit: 1 }),
-        api.getTasks({ status: 'rejected', limit: 1 })
+        api.getTasks({ status: 'approved', deptScope: scopeParam, limit: 1 }),
+        api.getTasks({ status: 'rejected', deptScope: scopeParam, limit: 1 }),
+        isDeptAdmin
+          ? api.getTasks({ status: 'submitted_for_review', myReviewsOnly: 'true', limit: 1 })
+          : Promise.resolve(null),
+        isDeptAdmin
+          ? api.getTasks({ status: 'submitted_for_review', myReviewsOnly: 'true', deptScope: 'assigned', limit: 1 })
+          : Promise.resolve(null),
+        isDeptAdmin
+          ? api.getTasks({ status: 'submitted_for_review', myReviewsOnly: 'true', deptScope: 'created', limit: 1 })
+          : Promise.resolve(null),
       ]);
 
       const pendCount = pendRes.success ? (pendRes.data?.pagination?.total || 0) : 0;
@@ -250,17 +276,26 @@ const ReviewTasksPage: React.FC = () => {
         rejected: rejCount,
         total: pendCount + appCount + rejCount
       });
+
+      if (isDeptAdmin && allPendRes && assignedPendRes && createdPendRes) {
+        setScopePendingCounts({
+          all: allPendRes.success ? (allPendRes.data?.pagination?.total || 0) : 0,
+          assigned: assignedPendRes.success ? (assignedPendRes.data?.pagination?.total || 0) : 0,
+          created: createdPendRes.success ? (createdPendRes.data?.pagination?.total || 0) : 0,
+        });
+      }
     } catch (e) {
       console.error('Failed to load review counts', e);
     }
-  }, [currentUser?.role]);
+  }, [currentUser?.role, deptScope]);
 
   // Fetch tasks for the current tab and filters
   const fetchTasks = useCallback(async (
     tab = activeTab, 
     searchTerm = search, 
     dept = departmentFilter, 
-    pageNum = page
+    pageNum = page,
+    scope = deptScope
   ) => {
     try {
       setLoading(true);
@@ -271,11 +306,13 @@ const ReviewTasksPage: React.FC = () => {
       else if (tab === 'approved') statusParam = 'approved';
       else if (tab === 'rejected') statusParam = 'rejected';
 
-      const isDeptAdminPending = tab === 'pending' && currentUser?.role === 'department_admin';
+      const isDeptAdmin = currentUser?.role === 'department_admin';
+      const isDeptAdminPending = tab === 'pending' && isDeptAdmin;
 
       const res = await api.getTasks({
         status: statusParam,
         myReviewsOnly: isDeptAdminPending ? 'true' : undefined,
+        deptScope: isDeptAdmin && scope !== 'all' ? scope : undefined,
         search: searchTerm || undefined,
         department: dept !== 'All' ? dept : undefined,
         page: pageNum,
@@ -295,7 +332,7 @@ const ReviewTasksPage: React.FC = () => {
     } finally {
       setLoading(false);
     }
-  }, [activeTab, search, departmentFilter, page, currentUser?.role]);
+  }, [activeTab, search, departmentFilter, page, deptScope, currentUser?.role]);
 
   const getTaskReviewMeta = useCallback((task: any) => {
     const myId = (currentUser?.id || currentUser?._id || '').toString();
@@ -390,6 +427,19 @@ const ReviewTasksPage: React.FC = () => {
       window.removeEventListener('task-updated', handleUpdate);
     };
   }, [fetchCounts, fetchTasks, activeTab, search, departmentFilter, page]);
+
+  const handleScopeChange = (nextScope: 'all' | 'assigned' | 'created') => {
+    setDeptScope(nextScope);
+    setPage(1);
+    const nextParams = new URLSearchParams(searchParams);
+    if (nextScope === 'all') {
+      nextParams.delete('scope');
+    } else {
+      nextParams.set('scope', nextScope);
+    }
+    setSearchParams(nextParams, { replace: true });
+    fetchTasks(activeTab, search, departmentFilter, 1, nextScope);
+  };
 
   const handleTabChange = (newTab: 'pending' | 'approved' | 'rejected' | 'all') => {
     setActiveTab(newTab);
@@ -514,6 +564,53 @@ const ReviewTasksPage: React.FC = () => {
         </div>
       )}
 
+      {/* Department Admin Segregation Tabs: Super Admin Tasks vs My Team Tasks */}
+      {currentUser?.role === 'department_admin' && (
+        <div className="rt-scope-tabs" role="tablist" aria-label="Separate Super Admin tasks from team tasks">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deptScope === 'all'}
+            className={`rt-scope-tab ${deptScope === 'all' ? 'active' : ''}`}
+            onClick={() => handleScopeChange('all')}
+          >
+            <LayoutGrid size={14} />
+            <span>All Tasks</span>
+            {scopePendingCounts && (
+              <span className="rt-scope-count">{scopePendingCounts.all}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deptScope === 'assigned'}
+            className={`rt-scope-tab ${deptScope === 'assigned' ? 'active' : ''}`}
+            onClick={() => handleScopeChange('assigned')}
+            title="Tasks assigned to you or your department by Super Admin / VC or other departments"
+          >
+            <Inbox size={14} />
+            <span>From Super Admin</span>
+            {scopePendingCounts && (
+              <span className="rt-scope-count">{scopePendingCounts.assigned}</span>
+            )}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={deptScope === 'created'}
+            className={`rt-scope-tab ${deptScope === 'created' ? 'active' : ''}`}
+            onClick={() => handleScopeChange('created')}
+            title="Tasks created by you / your department for your team"
+          >
+            <Send size={14} />
+            <span>Given to My Team</span>
+            {scopePendingCounts && (
+              <span className="rt-scope-count">{scopePendingCounts.created}</span>
+            )}
+          </button>
+        </div>
+      )}
+
       {/* Filter Tabs & Search Controls */}
       <div className="rt-controls-bar">
         <div className="rt-tabs">
@@ -624,9 +721,23 @@ const ReviewTasksPage: React.FC = () => {
           tasks.map((task) => {
             const { canReview: canReviewThisTask, isStageOneForward, isCrossDeptCreator } = getTaskReviewMeta(task);
             const isSharedTask = task.assignmentMode === 'shared' || (Array.isArray(task.coAssignees) && task.coAssignees.length > 1);
-            const assignee = isSharedTask
-              ? (task.reviewRequestedBy || task.delegatedTo || task.assignedTo)
-              : (task.delegatedTo || task.assignedTo);
+            const submittedByUser = task.reviewRequestedBy || task.delegatedTo || task.assignedTo;
+            const creatorUser = task.createdBy && typeof task.createdBy === 'object' ? task.createdBy : null;
+            const isCreatorVc = Boolean(
+              creatorUser &&
+              (creatorUser.universityId === '24051' || creatorUser.email?.toLowerCase() === 'vc@ctuniversity.in')
+            );
+            const creatorDisplayName = isCreatorVc
+              ? "Vice Chancellor's Office"
+              : (creatorUser?.name || 'Unknown Creator');
+            const creatorRoleLabel =
+              creatorUser?.role === 'super_admin'
+                ? 'Super Admin'
+                : creatorUser?.role === 'department_admin'
+                ? 'Dept Admin'
+                : creatorUser?.role === 'staff'
+                ? 'Staff'
+                : 'Creator';
             const urgency = calculateUrgency(task);
             const cardStyle = getUrgencyCardStyle(urgency);
             const urgencyColor = getUrgencyColor(urgency);
@@ -747,11 +858,11 @@ const ReviewTasksPage: React.FC = () => {
                     </span>
                     <div className="rt-person-card">
                       <div className="rt-avatar-circle">
-                        {assignee?.name ? assignee.name.charAt(0).toUpperCase() : 'U'}
+                        {submittedByUser?.name ? submittedByUser.name.charAt(0).toUpperCase() : 'U'}
                       </div>
                       <div className="rt-person-details">
                         <span className="rt-person-name">
-                          {assignee?.name || 'Unassigned'}
+                          {submittedByUser?.name || 'Unassigned'}
                           {isSharedTask && (
                             <span style={{ marginLeft: '0.45rem', fontSize: '0.7rem', fontWeight: 700, background: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', padding: '0.1rem 0.4rem', borderRadius: '4px', display: 'inline-flex', alignItems: 'center', gap: '0.2rem', verticalAlign: 'middle' }}>
                               <Users size={10} /> Team ({task.coAssignees?.length || 2})
@@ -759,8 +870,8 @@ const ReviewTasksPage: React.FC = () => {
                           )}
                         </span>
                         <span className="rt-person-sub">
-                          {assignee?.universityId ? `ID: ${assignee.universityId}` : ''}
-                          {assignee?.department ? ` • ${assignee.department}` : ''}
+                          {submittedByUser?.universityId ? `ID: ${submittedByUser.universityId}` : ''}
+                          {submittedByUser?.department ? ` • ${submittedByUser.department}` : ''}
                           {isSharedTask && task.coAssignees?.length > 1 ? ` • Team: ${task.coAssignees.map((c: any) => c.name?.split(' ')[0] || c.universityId).join(', ')}` : ''}
                         </span>
                       </div>
@@ -771,13 +882,13 @@ const ReviewTasksPage: React.FC = () => {
                     <span className="rt-col-label">TASK CREATOR</span>
                     <div className="rt-person-card creator">
                       <div className="rt-avatar-circle creator">
-                        {task.createdBy?.name ? task.createdBy.name.charAt(0).toUpperCase() : 'A'}
+                        {creatorDisplayName.charAt(0).toUpperCase()}
                       </div>
                       <div className="rt-person-details">
-                        <span className="rt-person-name">{task.createdBy?.name || 'Admin'}</span>
+                        <span className="rt-person-name">{creatorDisplayName}</span>
                         <span className="rt-person-sub">
-                          {task.createdBy?.role === 'super_admin' ? 'Super Admin' : 'Dept Admin'}
-                          {task.createdBy?.department ? ` • ${task.createdBy.department}` : ''}
+                          {creatorRoleLabel}
+                          {creatorUser?.department ? ` • ${creatorUser.department}` : ''}
                         </span>
                       </div>
                     </div>

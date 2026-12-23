@@ -8,7 +8,8 @@ import {
   ShieldCheck,
   CalendarClock,
   ClipboardCheck,
-  X
+  X,
+  ArrowRightLeft
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { api } from '../services/api';
@@ -126,6 +127,7 @@ const DeptAdminLayout: React.FC = () => {
       badge: pendingDeadlinesCount > 0 ? pendingDeadlinesCount : undefined
     },
     { to: "/admin/staff", icon: <Users size={20} />, label: "My Team" },
+    { to: "/admin/employee-replacement", icon: <ArrowRightLeft size={20} />, label: "Task Reassignment" },
     ...(canAccessVerified ? [{ to: "/admin/verified-users", icon: <ShieldCheck size={20} />, label: "Verified Users" }] : []),
   ];
 

@@ -10,6 +10,7 @@ import fileRoutes from './file';
 import notificationRoutes from './notification';
 import settingRoutes from './setting';
 import accessRequestRoutes from './accessRequest';
+import employeeReplacementRoutes from './employeeReplacement';
 
 const router = Router();
 
@@ -25,5 +26,6 @@ router.use('/departments', departmentRoutes);
 router.use('/files', fileRoutes);
 router.use('/notifications', notificationRoutes);
 router.use('/settings', settingRoutes);
+router.use('/employee-replacements', employeeReplacementRoutes);
 
 export default router;

@@ -16,6 +16,7 @@ const ROUTE_NAME_MAP: Record<string, string> = {
   '/super-admin/team': 'Team Directory',
   '/super-admin/users': 'User Accounts',
   '/super-admin/staff-manage': 'Staff Assignments',
+  '/super-admin/employee-replacement': 'Task Reassignment',
   '/super-admin/departments': 'Departments',
   '/super-admin/naac': 'NAAC Dashboard',
   '/super-admin/verified-users': 'Verified Users',
@@ -26,6 +27,7 @@ const ROUTE_NAME_MAP: Record<string, string> = {
   '/admin/tasks': 'Department Tasks',
   '/admin/deadline-requests': 'Deadline Requests',
   '/admin/staff': 'Department Staff',
+  '/admin/employee-replacement': 'Task Reassignment',
   '/admin/verified-users': 'Verified Users',
   '/admin/profile': 'Profile & Security',
 
