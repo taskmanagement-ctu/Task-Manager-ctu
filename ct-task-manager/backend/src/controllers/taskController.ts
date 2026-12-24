@@ -904,7 +904,7 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
 
     const [allTasksSlim, pendingReviewTasks, createdCount] = await Promise.all([
       Task.find(visibilityQuery)
-        .select('status deadline priority submittedAt completedAt updatedAt createdAt')
+        .select('status deadline priority submittedAt completedAt updatedAt createdAt assignedTo delegatedTo coAssignees')
         .lean(),
       user.role === 'department_admin'
         ? buildDeptAdminPendingReviewFilter(user).then((pendingFilter) =>
@@ -922,17 +922,110 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
     let completedTasks = 0;
     let activeTasks = 0;
     let highPriorityTasks = 0;
+    let overdueTasks = 0;
+    let onHoldTasks = 0;
+    let pendingTasks = 0;
+    let inProgressTasks = 0;
+    let inReviewTasks = 0;
+    let rejectedTasks = 0;
+    const priorityCounts = {
+      overdue: 0,
+      high: 0,
+      medium: 0,
+      low: 0,
+    };
+    const staffWorkload: Record<string, number> = {};
+    const staffStats: Record<string, { active: number; completed: number; overdue: number }> = {};
+
+    // Prepare last 6 calendar-week buckets (Mon–Sun)
+    const MS_PER_DAY = 86400000;
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const dayOfWeek = (startOfToday.getDay() + 6) % 7; // Monday = 0
+    const startOfThisWeek = new Date(startOfToday.getTime() - dayOfWeek * MS_PER_DAY);
+    const weeklyBuckets = Array.from({ length: 6 }, (_, idx) => {
+      const weekStart = new Date(startOfThisWeek.getTime() - (5 - idx) * 7 * MS_PER_DAY);
+      const weekEnd = new Date(weekStart.getTime() + 7 * MS_PER_DAY);
+      const label = weekStart.toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
+      return {
+        label,
+        startMs: weekStart.getTime(),
+        endMs: weekEnd.getTime(),
+        created: 0,
+        completed: 0,
+      };
+    });
+
+    const bumpWeekly = (dateVal: any, field: 'created' | 'completed') => {
+      if (!dateVal) return;
+      const ms = new Date(dateVal).getTime();
+      if (isNaN(ms)) return;
+      for (const b of weeklyBuckets) {
+        if (ms >= b.startMs && ms < b.endMs) {
+          b[field] += 1;
+          break;
+        }
+      }
+    };
+
+    const getTaskMembers = (t: any): string[] => {
+      const memberIds = new Set<string>();
+      if (t.delegatedTo) memberIds.add(t.delegatedTo.toString());
+      if (t.assignedTo && !t.delegatedTo) memberIds.add(t.assignedTo.toString());
+      if (Array.isArray(t.coAssignees)) {
+        for (const ca of t.coAssignees) {
+          if (ca) memberIds.add(ca.toString());
+        }
+      }
+      return Array.from(memberIds);
+    };
 
     for (const t of allTasksSlim as any[]) {
+      bumpWeekly(t.createdAt, 'created');
       const isCompleted = COMPLETED_TASK_STATUSES.includes(t.status);
       const isHeld = t.status === 'on_hold';
+      const memberIds = getTaskMembers(t);
+
       if (isCompleted) {
         completedTasks += 1;
-      } else if (!isHeld) {
+        bumpWeekly(t.completedAt || t.updatedAt, 'completed');
+        for (const mId of memberIds) {
+          if (!staffStats[mId]) staffStats[mId] = { active: 0, completed: 0, overdue: 0 };
+          staffStats[mId].completed += 1;
+        }
+      } else if (isHeld) {
+        onHoldTasks += 1;
+      } else {
         activeTasks += 1;
+        if (t.status === 'pending') pendingTasks += 1;
+        else if (t.status === 'in_progress') inProgressTasks += 1;
+        else if (t.status === 'submitted_for_review') inReviewTasks += 1;
+        else if (t.status === 'rejected') rejectedTasks += 1;
+
+        const isTaskOverdue = Boolean(t.deadline && new Date(t.deadline) < now);
+        if (isTaskOverdue) {
+          overdueTasks += 1;
+        }
+
+        for (const mId of memberIds) {
+          staffWorkload[mId] = (staffWorkload[mId] || 0) + 1;
+          if (!staffStats[mId]) staffStats[mId] = { active: 0, completed: 0, overdue: 0 };
+          staffStats[mId].active += 1;
+          if (isTaskOverdue) staffStats[mId].overdue += 1;
+        }
+
         let isHighOrOverdue = false;
+        let bucket: 'overdue' | 'high' | 'medium' | 'low' = 'low';
         if (!t.deadline) {
-          isHighOrOverdue = String(t.priority || '').toLowerCase().trim() === 'high';
+          const mp = String(t.priority || '').toLowerCase().trim();
+          if (mp === 'high' || mp === 'red') {
+            isHighOrOverdue = true;
+            bucket = 'high';
+          } else if (mp === 'medium' || mp === 'yellow') {
+            bucket = 'medium';
+          } else {
+            bucket = 'low';
+          }
         } else {
           const deadlineDay = new Date(t.deadline);
           const compDate =
@@ -942,16 +1035,30 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
           deadlineDay.setHours(0, 0, 0, 0);
           const compDay = new Date(compDate);
           compDay.setHours(0, 0, 0, 0);
-          const diffDays = Math.ceil((deadlineDay.getTime() - compDay.getTime()) / (1000 * 60 * 60 * 24));
+          const diffDays = Math.ceil((deadlineDay.getTime() - compDay.getTime()) / MS_PER_DAY);
           const manualPriority = String(t.priority || '').toLowerCase().trim();
           if (diffDays < 0) {
             isHighOrOverdue = true;
+            bucket = 'overdue';
           } else if (manualPriority) {
-            isHighOrOverdue = manualPriority === 'high' || manualPriority === 'red';
+            if (manualPriority === 'high' || manualPriority === 'red') {
+              isHighOrOverdue = true;
+              bucket = 'high';
+            } else if (manualPriority === 'medium' || manualPriority === 'yellow') {
+              bucket = 'medium';
+            } else {
+              bucket = 'low';
+            }
+          } else if (diffDays <= 5) {
+            isHighOrOverdue = true;
+            bucket = 'high';
+          } else if (diffDays <= 10) {
+            bucket = 'medium';
           } else {
-            isHighOrOverdue = diffDays <= 5;
+            bucket = 'low';
           }
         }
+        priorityCounts[bucket] += 1;
         if (isHighOrOverdue) {
           highPriorityTasks += 1;
         }
@@ -959,6 +1066,11 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
     }
 
     const completionRate = totalTasks > 0 ? Math.round((completedTasks / totalTasks) * 100) : 0;
+    const weeklyTrend = weeklyBuckets.map(({ label, created, completed }) => ({
+      label,
+      created,
+      completed,
+    }));
 
     return res.status(200).json({
       success: true,
@@ -969,8 +1081,18 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
         activeTasks,
         highPriorityTasks,
         pendingReviewTasks,
+        overdueTasks,
+        onHoldTasks,
+        pendingTasks,
+        inProgressTasks,
+        inReviewTasks,
+        rejectedTasks,
         assignedCount,
         createdCount,
+        priorityCounts,
+        weeklyTrend,
+        staffWorkload,
+        staffStats,
       },
     });
   } catch (error) {

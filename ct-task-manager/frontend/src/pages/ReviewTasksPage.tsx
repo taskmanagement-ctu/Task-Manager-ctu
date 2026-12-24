@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { 
   ClipboardCheck, 
   CheckCircle2, 
@@ -23,7 +23,8 @@ import {
   Users,
   LayoutGrid,
   Inbox,
-  Send
+  Send,
+  ArrowLeft
 } from 'lucide-react';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
@@ -194,7 +195,9 @@ const TaskDeliverablesList: React.FC<{ fileIds?: string[] }> = ({ fileIds }) => 
 
 const ReviewTasksPage: React.FC = () => {
   const { currentUser } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const dashboardPath = currentUser?.role === 'super_admin' ? '/super-admin' : '/admin';
   
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -539,6 +542,28 @@ const ReviewTasksPage: React.FC = () => {
       {/* Page Header */}
       <div className="rt-header">
         <div className="rt-title-area">
+          <button
+            type="button"
+            onClick={() => navigate(dashboardPath)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              padding: '0.35rem 0.75rem',
+              marginBottom: '0.65rem',
+              borderRadius: '8px',
+              border: '1px solid #e2e8f0',
+              background: '#ffffff',
+              color: '#334155',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+            }}
+          >
+            <ArrowLeft size={14} />
+            <span>Back to Dashboard</span>
+          </button>
           <h1>
             <ClipboardCheck size={26} color="#021c3b" />
             <span>Task Reviews & Approvals</span>

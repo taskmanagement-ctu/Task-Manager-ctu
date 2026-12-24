@@ -1117,8 +1117,27 @@ export const api = {
       activeTasks: number;
       highPriorityTasks: number;
       pendingReviewTasks: number;
+      overdueTasks?: number;
+      onHoldTasks?: number;
+      pendingTasks?: number;
+      inProgressTasks?: number;
+      inReviewTasks?: number;
+      rejectedTasks?: number;
       assignedCount?: number;
       createdCount?: number;
+      priorityCounts?: {
+        overdue: number;
+        high: number;
+        medium: number;
+        low: number;
+      };
+      weeklyTrend?: Array<{
+        label: string;
+        created: number;
+        completed: number;
+      }>;
+      staffWorkload?: Record<string, number>;
+      staffStats?: Record<string, { active: number; completed: number; overdue: number }>;
     };
   }> => {
     return fetchWithAuth('/api/tasks/dept-dashboard-stats');

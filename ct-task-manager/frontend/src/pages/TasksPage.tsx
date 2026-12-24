@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
-import { useSearchParams } from 'react-router-dom';
+import { useSearchParams, useNavigate } from 'react-router-dom';
 import { api } from '../services/api';
 import { useAuth } from '../context/AuthContext';
 import TaskCard from '../components/TaskCard';
@@ -7,7 +7,7 @@ import TaskModal from '../components/TaskModal';
 import CreateTaskView from '../components/CreateTaskView';
 import TaskChatDrawer from '../components/TaskChatDrawer';
 import { TaskCardSkeletonGrid } from '../components/Skeleton';
-import { Search, Plus, SlidersHorizontal, LayoutGrid, Inbox, Send, RotateCcw } from 'lucide-react';
+import { Search, Plus, SlidersHorizontal, LayoutGrid, Inbox, Send, RotateCcw, ArrowLeft } from 'lucide-react';
 import {
   calculateUrgency,
   DeadlineSortOption,
@@ -29,7 +29,14 @@ const PRIORITY_FILTER_OPTIONS = [
 
 const TasksPage: React.FC = () => {
   const { currentUser: user } = useAuth();
+  const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
+  const dashboardPath =
+    user?.role === 'super_admin'
+      ? '/super-admin'
+      : user?.role === 'department_admin'
+      ? '/admin'
+      : '/staff';
 
   const [tasks, setTasks] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
@@ -711,6 +718,28 @@ const TasksPage: React.FC = () => {
         {/* Desktop Header */}
         <div className="tasks-page-header">
           <div className="tasks-page-title">
+            <button
+              type="button"
+              onClick={() => navigate(dashboardPath)}
+              style={{
+                display: 'inline-flex',
+                alignItems: 'center',
+                gap: '0.4rem',
+                padding: '0.35rem 0.75rem',
+                marginBottom: '0.65rem',
+                borderRadius: '8px',
+                border: '1px solid #e2e8f0',
+                background: '#ffffff',
+                color: '#334155',
+                fontSize: '0.8rem',
+                fontWeight: 600,
+                cursor: 'pointer',
+                boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+              }}
+            >
+              <ArrowLeft size={14} />
+              <span>Back to Dashboard</span>
+            </button>
             <h1>Task Management</h1>
             <p>Monitor and assign tasks across the university network. Track urgency, manage workloads, and ensure timely completion of critical institutional objectives.</p>
           </div>
@@ -954,6 +983,7 @@ const TasksPage: React.FC = () => {
             {/* 3. Status Filter */}
             <select className="tasks-filter-select" value={statusFilter} onChange={e => { setStatusFilter(e.target.value); setPage(1); }}>
               <option value="All">Status: All</option>
+              <option value="pending,in_progress,submitted_for_review,rejected">Active Tasks</option>
               <option value="pending">Pending</option>
               <option value="in_progress">In Progress</option>
               <option value="submitted_for_review">In Review</option>

@@ -1,10 +1,12 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { 
   CalendarClock, 
   CheckCircle2, 
   XCircle, 
   Clock, 
   ArrowRight, 
+  ArrowLeft,
   Search, 
   AlertCircle, 
   User as UserIcon, 
@@ -205,12 +207,36 @@ const DeadlineRequestsPage: React.FC = () => {
   };
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
+  const navigate = useNavigate();
+  const dashboardPath = isSuperAdmin ? '/super-admin' : '/admin';
 
   return (
     <div className="dr-container">
       {/* Page Header */}
       <div className="dr-header">
         <div className="dr-title-area">
+          <button
+            type="button"
+            onClick={() => navigate(dashboardPath)}
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: '0.4rem',
+              padding: '0.35rem 0.75rem',
+              marginBottom: '0.65rem',
+              borderRadius: '8px',
+              border: '1px solid #e2e8f0',
+              background: '#ffffff',
+              color: '#334155',
+              fontSize: '0.8rem',
+              fontWeight: 600,
+              cursor: 'pointer',
+              boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
+            }}
+          >
+            <ArrowLeft size={14} />
+            <span>Back to Dashboard</span>
+          </button>
           <h1>
             <CalendarClock size={26} color="#0f172a" />
             Deadline Extension Requests
