@@ -162,6 +162,124 @@
   color: #c2410c;
 }
 
+/* ─── Dual Stats View Switcher ──────────────────────────────────── */
+.admin-stats-switcher {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.75rem;
+  padding: 0.45rem;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 14px;
+}
+
+@media (max-width: 680px) {
+  .admin-stats-switcher {
+    grid-template-columns: 1fr;
+  }
+}
+
+.admin-stats-switch-btn {
+  appearance: none;
+  font-family: inherit;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  padding: 0.85rem 1.15rem;
+  border-radius: 10px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: #475569;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.18s ease;
+}
+
+.admin-stats-switch-btn:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.55);
+  color: #0f172a;
+}
+
+.admin-stats-switch-btn.active {
+  background: #ffffff;
+  border-color: #cbd5e1;
+  color: #0f172a;
+  box-shadow: 0 4px 14px -4px rgba(15, 23, 42, 0.1);
+}
+
+.admin-switch-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: all 0.18s ease;
+}
+
+.admin-switch-icon.assigned {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.admin-switch-icon.team {
+  background: #e2e8f0;
+  color: #475569;
+}
+
+.admin-stats-switch-btn.active .admin-switch-icon.assigned {
+  background: #eef2ff;
+  color: #4f46e5;
+}
+
+.admin-stats-switch-btn.active .admin-switch-icon.team {
+  background: #ecfdf5;
+  color: #059669;
+}
+
+.admin-switch-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.12rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.admin-switch-title {
+  font-size: 0.92rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.admin-switch-sub {
+  font-size: 0.74rem;
+  font-weight: 500;
+  color: #64748b;
+}
+
+.admin-switch-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 0.55rem;
+  border-radius: 9999px;
+  background: #e2e8f0;
+  color: #334155;
+  font-size: 0.75rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+
+.admin-stats-switch-btn.active .admin-switch-badge {
+  background: #0f172a;
+  color: #ffffff;
+}
+
 /* ─── Error Banner ──────────────────────────────────────────────── */
 .admin-error-banner {
   display: flex;

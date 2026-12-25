@@ -17,6 +17,8 @@ import {
   Search,
   Layers,
   Flame,
+  Inbox,
+  Send,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -71,11 +73,14 @@ interface DeptStats {
 }
 
 type TaskTab = 'all' | 'active' | 'review' | 'overdue' | 'completed';
+type StatsView = 'assigned' | 'created';
 
-const COMPLETED_FILTER_URL = '/admin/tasks?status=completed,approved';
-const ACTIVE_FILTER_URL = '/admin/tasks?status=pending,in_progress,submitted_for_review,rejected';
-const REVIEW_FILTER_URL = '/admin/review-tasks';
-const OVERDUE_FILTER_URL = '/admin/tasks?status=overdue';
+const buildTasksUrl = (scope: StatsView, extra?: Record<string, string>) => {
+  const qs = new URLSearchParams({ scope, ...(extra || {}) }).toString();
+  return `/admin/tasks?${qs}`;
+};
+
+const buildReviewUrl = (scope: StatsView) => `/admin/review-tasks?scope=${scope}`;
 
 const formatStatusLabel = (status?: string) => {
   if (!status) return 'Pending';
@@ -114,8 +119,14 @@ const AdminPage: React.FC = () => {
   const [stats, setStats] = useState<DeptStats | null>(null);
   const [pendingDeadlineRequests, setPendingDeadlineRequests] = useState<number>(0);
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [statsError, setStatsError] = useState<string | null>(null);
+
+  // Primary Stats View Switch: My Assigned Stats (Super Admin → Dept Admin) vs My Team Stats (Dept Admin → Team)
+  const [statsView, setStatsView] = useState<StatsView>('assigned');
+  const [viewCounts, setViewCounts] = useState<{ assigned: number; created: number }>({
+    assigned: 0,
+    created: 0,
+  });
 
   // Interactive UI controls
   const [activeTaskTab, setActiveTaskTab] = useState<TaskTab>('all');
@@ -125,21 +136,25 @@ const AdminPage: React.FC = () => {
   const [chatTask, setChatTask] = useState<any | null>(null);
   const [openEditOnSelect, setOpenEditOnSelect] = useState(false);
 
+  const completedUrl = buildTasksUrl(statsView, { status: 'completed,approved' });
+  const activeUrl = buildTasksUrl(statsView, { status: 'pending,in_progress,submitted_for_review,rejected' });
+  const reviewUrl = buildReviewUrl(statsView);
+  const overdueUrl = buildTasksUrl(statsView, { status: 'overdue' });
+
   const fetchData = useCallback(
-    async (isManualRefresh = false) => {
+    async (targetScope: StatsView = statsView) => {
       if (!user) return;
       try {
-        if (isManualRefresh) setRefreshing(true);
         setStatsError(null);
         const adminId = user.id || (user as any)._id || '';
         const [tasksRes, teamRes, statsRes, deadlineRes] = await Promise.all([
-          api.getTasks({ limit: 30 }),
+          api.getTasks({ limit: 30, deptScope: targetScope }),
           adminId
             ? api
                 .getAdminAssignments(adminId)
                 .catch(() => ({ success: false, data: { assignments: [] } }))
             : Promise.resolve({ success: true, data: { assignments: [] } }),
-          api.getDeptDashboardStats(),
+          api.getDeptDashboardStats({ deptScope: targetScope }),
           api.getDeadlineRequests({ status: 'pending', limit: 1 }).catch(() => null),
         ]);
 
@@ -147,6 +162,10 @@ const AdminPage: React.FC = () => {
 
         if (statsRes?.success && statsRes.data) {
           setStats(statsRes.data);
+          setViewCounts({
+            assigned: statsRes.data.assignedCount ?? 0,
+            created: statsRes.data.createdCount ?? 0,
+          });
         } else {
           setStats(null);
           setStatsError('Unable to load live department KPI statistics.');
@@ -164,22 +183,28 @@ const AdminPage: React.FC = () => {
         setStatsError(err?.message || 'Unable to load live department statistics.');
       } finally {
         setLoading(false);
-        setRefreshing(false);
       }
     },
-    [user]
+    [user, statsView]
   );
 
   useEffect(() => {
-    fetchData();
-    const handleRefreshEvent = () => fetchData();
+    fetchData(statsView);
+    const handleRefreshEvent = () => fetchData(statsView);
     window.addEventListener('task-updated', handleRefreshEvent);
     window.addEventListener('task-review-updated', handleRefreshEvent);
     return () => {
       window.removeEventListener('task-updated', handleRefreshEvent);
       window.removeEventListener('task-review-updated', handleRefreshEvent);
     };
-  }, [fetchData]);
+  }, [fetchData, statsView]);
+
+  const handleStatsViewChange = (nextView: StatsView) => {
+    if (nextView === statsView) return;
+    setStatsView(nextView);
+    setActiveTaskTab('all');
+    setLoading(true);
+  };
 
   // Derived metrics directly from backend stats
   const totalTasks = stats?.totalTasks ?? 0;
@@ -207,45 +232,45 @@ const AdminPage: React.FC = () => {
           name: 'Completed & Approved',
           value: completedTasks,
           color: '#10b981',
-          url: '/admin/tasks?status=completed,approved',
+          url: buildTasksUrl(statsView, { status: 'completed,approved' }),
         },
         {
           key: 'in_progress',
           name: 'In Progress',
           value: inProgressCount,
           color: '#3b82f6',
-          url: '/admin/tasks?status=in_progress',
+          url: buildTasksUrl(statsView, { status: 'in_progress' }),
         },
         {
           key: 'pending',
           name: 'Pending',
           value: pendingCount,
           color: '#f59e0b',
-          url: '/admin/tasks?status=pending',
+          url: buildTasksUrl(statsView, { status: 'pending' }),
         },
         {
           key: 'review',
           name: 'In Review',
           value: inReviewCount,
           color: '#8b5cf6',
-          url: '/admin/review-tasks',
+          url: buildReviewUrl(statsView),
         },
         {
           key: 'rejected',
           name: 'Rejected',
           value: rejectedCount,
           color: '#ef4444',
-          url: '/admin/tasks?status=rejected',
+          url: buildTasksUrl(statsView, { status: 'rejected' }),
         },
         {
           key: 'on_hold',
           name: 'On Hold',
           value: onHoldCount,
           color: '#14b8a6',
-          url: '/admin/tasks?status=on_hold',
+          url: buildTasksUrl(statsView, { status: 'on_hold' }),
         },
       ].filter((item) => item.value > 0),
-    [completedTasks, inProgressCount, pendingCount, inReviewCount, rejectedCount, onHoldCount]
+    [completedTasks, inProgressCount, pendingCount, inReviewCount, rejectedCount, onHoldCount, statsView]
   );
 
   // Weekly Trend Data
@@ -317,14 +342,14 @@ const AdminPage: React.FC = () => {
 
   const tabMoreUrl =
     activeTaskTab === 'active'
-      ? ACTIVE_FILTER_URL
+      ? activeUrl
       : activeTaskTab === 'review'
-      ? REVIEW_FILTER_URL
+      ? reviewUrl
       : activeTaskTab === 'overdue'
-      ? OVERDUE_FILTER_URL
+      ? overdueUrl
       : activeTaskTab === 'completed'
-      ? COMPLETED_FILTER_URL
-      : '/admin/tasks';
+      ? completedUrl
+      : buildTasksUrl(statsView);
 
   const getAssigneeLabel = (t: any) => {
     if (t.assignmentMode === 'shared' || (Array.isArray(t.coAssignees) && t.coAssignees.length > 1)) {
@@ -351,17 +376,6 @@ const AdminPage: React.FC = () => {
         <div className="admin-header-actions">
           <button
             type="button"
-            className="admin-icon-refresh"
-            onClick={() => fetchData(true)}
-            disabled={refreshing}
-            title="Refresh dashboard stats"
-            aria-label="Refresh dashboard stats"
-          >
-            <RefreshCw size={15} className={refreshing ? 'admin-spin' : ''} />
-          </button>
-
-          <button
-            type="button"
             className="admin-action-btn admin-action-primary"
             onClick={() => navigate('/admin/tasks?create=true')}
           >
@@ -372,7 +386,7 @@ const AdminPage: React.FC = () => {
           <button
             type="button"
             className="admin-action-btn admin-action-secondary"
-            onClick={() => navigate(REVIEW_FILTER_URL)}
+            onClick={() => navigate(reviewUrl)}
           >
             <ClipboardCheck size={16} />
             <span>Review Tasks</span>
@@ -395,6 +409,41 @@ const AdminPage: React.FC = () => {
         </div>
       </header>
 
+      {/* Dual Stats View Switcher */}
+      <nav className="admin-stats-switcher" aria-label="Dashboard Stats View">
+        <button
+          type="button"
+          className={`admin-stats-switch-btn ${statsView === 'assigned' ? 'active' : ''}`}
+          aria-pressed={statsView === 'assigned'}
+          onClick={() => handleStatsViewChange('assigned')}
+        >
+          <span className="admin-switch-icon assigned">
+            <Inbox size={16} />
+          </span>
+          <span className="admin-switch-text">
+            <span className="admin-switch-title">My Assigned Stats</span>
+            <span className="admin-switch-sub">Super Admin → Department Admin</span>
+          </span>
+          <span className="admin-switch-badge">{viewCounts.assigned}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`admin-stats-switch-btn ${statsView === 'created' ? 'active' : ''}`}
+          aria-pressed={statsView === 'created'}
+          onClick={() => handleStatsViewChange('created')}
+        >
+          <span className="admin-switch-icon team">
+            <Send size={16} />
+          </span>
+          <span className="admin-switch-text">
+            <span className="admin-switch-title">My Team Stats</span>
+            <span className="admin-switch-sub">Department Admin → Team Members</span>
+          </span>
+          <span className="admin-switch-badge">{viewCounts.created}</span>
+        </button>
+      </nav>
+
       {/* Error Banner */}
       {statsError && !loading && (
         <div className="admin-error-banner" role="alert">
@@ -402,7 +451,7 @@ const AdminPage: React.FC = () => {
             <AlertTriangle size={16} />
             <span>{statsError}</span>
           </div>
-          <button type="button" className="admin-retry-btn" onClick={() => fetchData(true)}>
+          <button type="button" className="admin-retry-btn" onClick={() => fetchData(statsView)}>
             <RefreshCw size={13} />
             <span>Retry</span>
           </button>
@@ -415,7 +464,7 @@ const AdminPage: React.FC = () => {
         <button
           type="button"
           className="admin-widget admin-widget--emerald"
-          onClick={() => navigate(COMPLETED_FILTER_URL)}
+          onClick={() => navigate(completedUrl)}
           aria-label={`Completion Rate ${completionRate}%. Click to open completed tasks.`}
         >
           <div className="admin-widget-header">
@@ -432,7 +481,8 @@ const AdminPage: React.FC = () => {
               <SkeletonBlock width={120} height={12} />
             ) : (
               <span>
-                <strong>{completedTasks}</strong> of <strong>{totalTasks}</strong> completed
+                <strong>{completedTasks}</strong> of <strong>{totalTasks}</strong>{' '}
+                {statsView === 'assigned' ? 'targets completed' : 'team tasks done'}
               </span>
             )}
           </div>
@@ -452,7 +502,7 @@ const AdminPage: React.FC = () => {
         <button
           type="button"
           className="admin-widget admin-widget--blue"
-          onClick={() => navigate(ACTIVE_FILTER_URL)}
+          onClick={() => navigate(activeUrl)}
           aria-label={`Active Tasks ${activeTaskCount}. Click to open active tasks.`}
         >
           <div className="admin-widget-header">
@@ -470,7 +520,7 @@ const AdminPage: React.FC = () => {
             ) : (
               <span>
                 <span className={highPriorityCount > 0 ? 'text-danger-strong' : ''}>
-                  {highPriorityCount} high priority
+                  {pendingCount} pending
                 </span>{' '}
                 • {inProgressCount} in progress
               </span>
@@ -492,7 +542,7 @@ const AdminPage: React.FC = () => {
         <button
           type="button"
           className="admin-widget admin-widget--amber"
-          onClick={() => navigate(REVIEW_FILTER_URL)}
+          onClick={() => navigate(reviewUrl)}
           aria-label={`Awaiting Review ${pendingReviewCount}. Click to review pending tasks.`}
         >
           <div className="admin-widget-header">
@@ -537,7 +587,7 @@ const AdminPage: React.FC = () => {
         <button
           type="button"
           className={`admin-widget admin-widget--overdue ${overdueCount > 0 ? 'has-overdue' : ''}`}
-          onClick={() => navigate(OVERDUE_FILTER_URL)}
+          onClick={() => navigate(overdueUrl)}
           aria-label={`Overdue Tasks ${overdueCount}. Click to view overdue tasks.`}
         >
           <div className="admin-widget-header">
@@ -760,8 +810,14 @@ const AdminPage: React.FC = () => {
         <section className="admin-card admin-focus-card" aria-label="Department Tasks">
           <div className="admin-focus-header">
             <div>
-              <h2 className="admin-card-title">Recent Department Tasks</h2>
-              <p className="admin-card-subtitle">Filter quickly or open any task to inspect details</p>
+              <h2 className="admin-card-title">
+                {statsView === 'assigned' ? 'Assigned Tasks (Super Admin)' : 'Team Tasks (Assigned by You)'}
+              </h2>
+              <p className="admin-card-subtitle">
+                {statsView === 'assigned'
+                  ? 'Targets and tasks assigned to you by Super Admin'
+                  : 'Tasks delegated by your department to team members'}
+              </p>
             </div>
 
             <div className="admin-focus-controls">
@@ -938,7 +994,9 @@ const AdminPage: React.FC = () => {
                 <span className="admin-card-icon indigo">
                   <Users size={16} />
                 </span>
-                <h2 className="admin-card-title">Team Availability</h2>
+                <h2 className="admin-card-title">
+                  {statsView === 'assigned' ? 'Team Support Load' : 'Team Performance'}
+                </h2>
               </div>
               {!loading && (
                 <span className="admin-team-count-pill">

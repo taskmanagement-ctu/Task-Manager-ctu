@@ -902,23 +902,35 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
     const createdByMyDeptOr: any[] = [{ createdBy: user._id }];
     if (myCreatorDeptCond) createdByMyDeptOr.push(...myCreatorDeptCond.$or);
 
-    const [allTasksSlim, pendingReviewTasks, createdCount] = await Promise.all([
-      Task.find(visibilityQuery)
+    const rawDeptScope = String(req.query.deptScope || '').trim().toLowerCase();
+    const deptScope: 'all' | 'assigned' | 'created' =
+      rawDeptScope === 'assigned' || rawDeptScope === 'created' ? rawDeptScope : 'all';
+
+    const scopedQuery: any =
+      deptScope === 'assigned'
+        ? { $and: [visibilityQuery, { $nor: createdByMyDeptOr }] }
+        : deptScope === 'created'
+        ? { $and: [visibilityQuery, { $or: createdByMyDeptOr }] }
+        : visibilityQuery;
+
+    const [allTasksSlim, pendingReviewTasks, totalAllCount, createdCount] = await Promise.all([
+      Task.find(scopedQuery)
         .select('status deadline priority submittedAt completedAt updatedAt createdAt assignedTo delegatedTo coAssignees')
         .lean(),
       user.role === 'department_admin'
         ? buildDeptAdminPendingReviewFilter(user).then((pendingFilter) =>
-            Task.countDocuments({ $and: [visibilityQuery, pendingFilter] })
+            Task.countDocuments({ $and: [scopedQuery, pendingFilter] })
           )
         : Task.countDocuments({
-            $and: [visibilityQuery, { status: 'submitted_for_review', reviewStage: 'super_admin' }],
+            $and: [scopedQuery, { status: 'submitted_for_review', reviewStage: 'super_admin' }],
           }),
+      Task.countDocuments(visibilityQuery),
       Task.countDocuments({ $and: [visibilityQuery, { $or: createdByMyDeptOr }] }),
     ]);
 
     const now = new Date();
     const totalTasks = allTasksSlim.length;
-    const assignedCount = Math.max(0, totalTasks - createdCount);
+    const assignedCount = Math.max(0, totalAllCount - createdCount);
     let completedTasks = 0;
     let activeTasks = 0;
     let highPriorityTasks = 0;
@@ -1075,6 +1087,7 @@ export const getDeptDashboardStats = async (req: Request, res: Response) => {
     return res.status(200).json({
       success: true,
       data: {
+        scope: deptScope,
         totalTasks,
         completedTasks,
         completionRate,

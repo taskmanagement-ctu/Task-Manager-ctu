@@ -1108,9 +1108,10 @@ export const api = {
     );
   },
 
-  getDeptDashboardStats: async (): Promise<{
+  getDeptDashboardStats: async (params?: { deptScope?: 'assigned' | 'created' }): Promise<{
     success: boolean;
     data: {
+      scope?: 'all' | 'assigned' | 'created';
       totalTasks: number;
       completedTasks: number;
       completionRate: number;
@@ -1140,7 +1141,10 @@ export const api = {
       staffStats?: Record<string, { active: number; completed: number; overdue: number }>;
     };
   }> => {
-    return fetchWithAuth('/api/tasks/dept-dashboard-stats');
+    const query = new URLSearchParams();
+    if (params?.deptScope) query.set('deptScope', params.deptScope);
+    const qs = query.toString();
+    return fetchWithAuth(`/api/tasks/dept-dashboard-stats${qs ? `?${qs}` : ''}`);
   },
 
   getSuperAdminDashboardStats: async (): Promise<{
