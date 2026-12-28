@@ -546,6 +546,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
   // Assign / Collaborative Manage mode
   const [isAssigning, setIsAssigning] = useState(false);
+  const [isAddingSubtaskModal, setIsAddingSubtaskModal] = useState(false);
   const [assignMode, setAssignMode] = useState<'replace' | 'collaborate'>('replace');
   const [assignTarget, setAssignTarget] = useState(task.delegatedTo ? (task.delegatedTo._id || task.delegatedTo.id) : (task.assignedTo ? (task.assignedTo._id || task.assignedTo.id) : ''));
   const [keptExistingIds, setKeptExistingIds] = useState<string[]>([]);
@@ -572,7 +573,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
   // Self-fetch assignees if TaskModal was opened from a page that did not pass availableAssignees
   useEffect(() => {
-    if (!isAssigning || availableAssignees.length > 0 || fetchedAssignees.length > 0) return;
+    if ((!isAssigning && !isAddingSubtaskModal) || availableAssignees.length > 0 || fetchedAssignees.length > 0) return;
     if (!currentUser || currentUser.role === 'staff') return;
     let mounted = true;
     const loadFallbackAssignees = async () => {
@@ -603,7 +604,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
     };
     loadFallbackAssignees();
     return () => { mounted = false; };
-  }, [isAssigning, availableAssignees.length, fetchedAssignees.length, currentUser]);
+  }, [isAssigning, isAddingSubtaskModal, availableAssignees.length, fetchedAssignees.length, currentUser]);
 
   // Load / build department list for filtering
   useEffect(() => {
@@ -709,7 +710,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const [reviewFeedback, setReviewFeedback] = useState<string>('');
 
   // Inline Subtask Creation in Modal
-  const [isAddingSubtaskModal, setIsAddingSubtaskModal] = useState(false);
   const [modalSubtaskTitle, setModalSubtaskTitle] = useState('');
   const [modalSubtaskDesc, setModalSubtaskDesc] = useState('');
   const [modalSubtaskDeadline, setModalSubtaskDeadline] = useState('');
@@ -1028,7 +1028,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
     setModalSubtaskError('');
     setModalSubtaskSuccess('');
 
-    if (initialTask && !initialTask.isSubtask) {
+    if (initialTask) {
       if (initialTask.subtasks && initialTask.subtasks.length > 0) {
         setSubtasks(initialTask.subtasks);
       }
@@ -1047,12 +1047,12 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
   const handleModalCreateSubtask = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!modalSubtaskTitle.trim()) {
-      setModalSubtaskError('Subtask title is required.');
+    if (isTaskOverdue) {
+      setModalSubtaskError('Task is overdue. Please extend the task deadline before adding subtasks.');
       return;
     }
-    if (!modalSubtaskAssignees || modalSubtaskAssignees.length === 0) {
-      setModalSubtaskError('Please select at least one assignee.');
+    if (!modalSubtaskTitle.trim()) {
+      setModalSubtaskError('Subtask title is required.');
       return;
     }
     if (!modalSubtaskDeadline) {
@@ -1147,7 +1147,10 @@ const TaskModal: React.FC<TaskModalProps> = ({
 
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const isCreatorSuperAdmin = Boolean(
-    task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
+    task.createdBy?.role === 'super_admin' ||
+    task.createdBy?.universityId === '10001' ||
+    task.createdBy?.universityId === '24051' ||
+    String(task.createdBy?.email || '').toLowerCase() === 'vc@ctuniversity.in'
   );
   const creatorDept = task.creatorDepartment || (task.createdBy?.role === 'department_admin' ? task.createdBy?.department : null);
   const isCrossDeptCreator = Boolean(
@@ -1181,12 +1184,63 @@ const TaskModal: React.FC<TaskModalProps> = ({
   // Creator, current Dept Admin (for internal department tasks), or Super Admin can edit task details until finished
   const canEdit = (isCreator || isDeptAdminForInternalTask || isSuperAdmin) && task.status !== 'completed' && task.status !== 'approved';
   
+  const isSuperAdminAssignedToDeptAdmin = Boolean(
+    currentUser?.role === 'department_admin' && isCreatorSuperAdmin
+  );
+
   const canAssign =
+    !isSuperAdminAssignedToDeptAdmin &&
     (isSuperAdmin || isCreator || isCreatorDeptAdmin || isDeptAdminForInternalTask || (currentUser.role === 'department_admin' && isAssignedToMe)) &&
     task.status !== 'submitted_for_review' &&
     task.status !== 'completed' &&
     task.status !== 'approved' &&
     task.status !== 'on_hold';
+
+  const teamAssigneeIdSet = new Set(
+    effectiveAssignees
+      .map((u: any) => (u?._id || u?.id)?.toString())
+      .filter(Boolean)
+  );
+  const taskAssigneesList = [
+    task.assignedTo,
+    task.delegatedTo,
+    ...(Array.isArray(task.coAssignees) ? task.coAssignees : []),
+  ].filter(Boolean);
+  const isAssignedToMyTeam = Boolean(
+    currentUser?.role === 'department_admin' &&
+    taskAssigneesList.some((assignee: any) => {
+      const aId = (assignee?._id || assignee?.id || assignee)?.toString();
+      if (aId && teamAssigneeIdSet.has(aId)) return true;
+      if (
+        assignee &&
+        typeof assignee === 'object' &&
+        assignee.role !== 'super_admin' &&
+        currentUser?.department &&
+        assignee.department &&
+        areDepartmentsEqual(currentUser.department, assignee.department)
+      ) {
+        return true;
+      }
+      return false;
+    })
+  );
+
+  const isTaskOverdue =
+    task.status !== 'completed' &&
+    task.status !== 'approved' &&
+    task.status !== 'on_hold' &&
+    task.status !== 'submitted_for_review' &&
+    calculateUrgency(task) === 'OVERDUE';
+
+  const canAddSubtask =
+    (isSuperAdmin ||
+      isCreator ||
+      isCreatorDeptAdmin ||
+      isDeptAdminForInternalTask ||
+      (currentUser?.role === 'department_admin' &&
+        (isAssignedToMe || isDelegatedToMe || isCoAssignee || isAssignedToMyTeam))) &&
+    task.status !== 'completed' &&
+    task.status !== 'approved';
   
   const canDelete = isSuperAdmin || isCreator || (isUnassigned && isCreatorDeptAdmin);
   const isOnHold = task.status === 'on_hold';
@@ -1276,9 +1330,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
       });
       if (res.success && res.data?.task) {
         setTask(res.data.task);
-        if (!task.isSubtask) {
-          fetchSubtasks();
-        }
+        fetchSubtasks();
         setShowHoldModal(false);
         refreshTaskData();
       } else {
@@ -1325,9 +1377,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
       });
       if (res.success && res.data?.task) {
         setTask(res.data.task);
-        if (!task.isSubtask) {
-          fetchSubtasks();
-        }
+        fetchSubtasks();
         setShowResumeModal(false);
         refreshTaskData();
       } else {
@@ -1730,7 +1780,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       <Users size={13} /> Team Task ({task.coAssignees?.length || 2} Members)
                     </span>
                   )}
-                  {!task.isSubtask && subtasks.length > 0 && (
+                  {subtasks.length > 0 && (
                     <span className="tm-deck-badge-pill" title={`Assembled Card Deck with ${subtasks.length} subtasks`}>
                       <Layers size={12} /> Card Deck ({subtasks.length} Subtasks)
                     </span>
@@ -2788,25 +2838,34 @@ const TaskModal: React.FC<TaskModalProps> = ({
             </div>
 
             {/* Subtasks Section */}
-            {!task.isSubtask && (
+            {(canAddSubtask || subtasks.length > 0) && (
               <div style={{ marginTop: '2rem', borderTop: '1px solid #e2e8f0', paddingTop: '1.25rem' }}>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <h3 style={{ margin: 0, fontSize: '1.05rem', fontWeight: 700, color: '#0f172a' }}>
                     Subtasks ({subtasks.length})
                   </h3>
-                  {canAssign && task.status !== 'approved' && (
+                  {canAddSubtask && (
                     <button 
                       className="btn btn-primary" 
-                      style={{ padding: '0.4rem 0.85rem', fontSize: '0.82rem', display: 'inline-flex', alignItems: 'center', gap: '0.35rem' }} 
+                      disabled={isTaskOverdue}
+                      title={isTaskOverdue ? 'Task is overdue. Extend the task deadline to add subtasks.' : 'Add a new subtask'}
+                      style={{
+                        padding: '0.4rem 0.85rem',
+                        fontSize: '0.82rem',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.35rem',
+                        ...(isTaskOverdue ? { opacity: 0.6, cursor: 'not-allowed', backgroundColor: '#94a3b8', borderColor: '#94a3b8' } : {})
+                      }} 
                       onClick={() => {
+                        if (isTaskOverdue) return;
                         const next = !isAddingSubtaskModal;
                         setIsAddingSubtaskModal(next);
                         if (next) {
                           setModalSubtaskTitle('');
                           setModalSubtaskDesc('');
                           setModalSubtaskDeadline(formatToLocalDateTimeInput(task.deadline));
-                          const defAssignee = task.assignedTo?._id || task.assignedTo?.id || (availableAssignees.length > 0 ? (availableAssignees[0]._id || availableAssignees[0].id) : '');
-                          setModalSubtaskAssignees(defAssignee ? [defAssignee] : []);
+                          setModalSubtaskAssignees([]);
                           setModalSubtaskMode('individual');
                           setModalSubtaskError('');
                           setModalSubtaskSuccess('');
@@ -2817,6 +2876,25 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     </button>
                   )}
                 </div>
+
+                {canAddSubtask && isTaskOverdue && (
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: '0.45rem',
+                    padding: '0.5rem 0.75rem',
+                    marginBottom: '0.85rem',
+                    borderRadius: '8px',
+                    backgroundColor: '#fef2f2',
+                    border: '1px solid #fecaca',
+                    color: '#b91c1c',
+                    fontSize: '0.78rem',
+                    fontWeight: 500
+                  }}>
+                    <AlertCircle size={14} />
+                    <span>This task is overdue. Extend the main task deadline to enable adding subtasks.</span>
+                  </div>
+                )}
 
                 {/* Inline Subtask Form in Modal */}
                 {isAddingSubtaskModal && (
@@ -2881,12 +2959,12 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '0.75rem', marginBottom: '0.75rem' }}>
                       <div>
                         <label style={{ display: 'block', fontSize: '0.72rem', fontWeight: 700, textTransform: 'uppercase', color: '#475569', marginBottom: '0.25rem' }}>
-                          Assign To * ({modalSubtaskAssignees.length} selected)
+                          Assign To (Optional) ({modalSubtaskAssignees.length} selected)
                         </label>
                         {modalSubtaskAssignees.length > 0 && (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem', marginBottom: '0.45rem' }}>
                             {modalSubtaskAssignees.map(uid => {
-                              const u = availableAssignees.find(a => (a._id || a.id) === uid);
+                              const u = effectiveAssignees.find(a => (a._id || a.id) === uid);
                               const uName = u ? (resolveUserName(u) || u.name) : 'User';
                               return (
                                 <span key={uid} style={{ display: 'inline-flex', alignItems: 'center', gap: '0.25rem', backgroundColor: '#eff6ff', color: '#1d4ed8', border: '1px solid #bfdbfe', padding: '0.2rem 0.5rem', borderRadius: '16px', fontSize: '0.76rem', fontWeight: 600 }}>
@@ -2915,7 +2993,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                           style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: '6px', border: '1px solid #cbd5e1', boxSizing: 'border-box' }}
                         >
                           <option value="">+ Add Assignee to Subtask...</option>
-                          {availableAssignees.map(u => {
+                          {effectiveAssignees.map(u => {
                             const uid = u._id || u.id;
                             const isSelected = modalSubtaskAssignees.includes(uid);
                             return (
@@ -4569,7 +4647,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                 />
               </div>
 
-              {!task.isSubtask && subtasks.some(st => !['completed', 'approved', 'on_hold'].includes(st.status)) && (
+              {subtasks.some(st => !['completed', 'approved', 'on_hold'].includes(st.status)) && (
                 <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.83rem', color: '#334155', cursor: 'pointer' }}>
                   <input
                     type="checkbox"
@@ -4731,7 +4809,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   />
                 </div>
 
-                {!task.isSubtask && subtasks.some(st => st.status === 'on_hold') && (
+                {subtasks.some(st => st.status === 'on_hold') && (
                   <label style={{ display: 'flex', alignItems: 'center', gap: '0.5rem', fontSize: '0.83rem', color: '#334155', cursor: 'pointer' }}>
                     <input
                       type="checkbox"

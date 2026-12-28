@@ -498,11 +498,9 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
           for (const st of inlineSubtasks) {
             if (st.title.trim()) {
               try {
-                const subAssignees = (st.assignedTo && st.assignedTo.length > 0)
-                  ? st.assignedTo
-                  : (tasksToCreate[activeTab]?.assignedTo && tasksToCreate[activeTab]?.assignedTo.length > 0
-                      ? tasksToCreate[activeTab]?.assignedTo
-                      : []);
+                const subAssignees = Array.isArray(st.assignedTo)
+                  ? st.assignedTo.filter(Boolean)
+                  : [];
                 await api.createSubtask(parentId, {
                   title: st.title.trim(),
                   description: st.description.trim() || st.title.trim(),

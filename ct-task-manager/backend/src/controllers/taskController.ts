@@ -112,10 +112,16 @@ const getTaskCreatorContext = async (task: any) => {
     creator = task.createdBy;
   } else if (task?.createdBy) {
     creator = await User.findById(task.createdBy)
-      .select('role department canCreateSuperAdminTasks')
+      .select('role department universityId email canCreateSuperAdminTasks')
       .lean();
   }
-  const isCreatorSuperAdmin = Boolean(creator && creator.role === 'super_admin');
+  const isCreatorSuperAdmin = Boolean(
+    creator &&
+      (creator.role === 'super_admin' ||
+        creator.universityId === PRIMARY_SUPER_ADMIN_ID ||
+        creator.universityId === '24051' ||
+        String(creator.email || '').toLowerCase() === 'vc@ctuniversity.in')
+  );
   const creatorDept = task?.creatorDepartment || (creator?.role === 'department_admin' ? creator.department : null);
   const isCrossDeptCreator = Boolean(
     !isCreatorSuperAdmin &&
@@ -348,7 +354,7 @@ export const createTask = async (req: Request, res: Response) => {
         return res.status(400).json({ success: false, message: 'Parent Task is required for subtasks.' });
       }
       parentTaskDoc = await Task.findById(parentTaskId);
-      if (!parentTaskDoc || parentTaskDoc.isSubtask) {
+      if (!parentTaskDoc) {
         return res.status(400).json({ success: false, message: 'Invalid Parent Task.' });
       }
     }
@@ -2016,6 +2022,14 @@ export const assignTask = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Completed or approved tasks cannot be reassigned.' });
     }
 
+    const creatorCtx = await getTaskCreatorContext(task);
+    if (user.role === 'department_admin' && creatorCtx.isCreatorSuperAdmin) {
+      return res.status(403).json({
+        success: false,
+        message: "Forbidden. You cannot change or add assignees for tasks assigned by the Vice Chancellor's Office / Super Admin.",
+      });
+    }
+
     const isCreator = task.createdBy.toString() === user._id.toString();
     const canManageInternal = !isCreator && await isCurrentDeptAdminForInternalTask(user, task);
     const hasCrossDeptPrivilege = user.role === 'super_admin' || Boolean(user.canCreateSuperAdminTasks);
@@ -2610,15 +2624,15 @@ export const updateTaskStatus = async (req: Request, res: Response) => {
       }
     }
     
-    // Subtask check: If marking completed, check if all subtasks are approved
-    if (status === 'completed' && !task.isSubtask) {
+    // Subtask check: If marking completed, check if all child subtasks are approved
+    if (status === 'completed') {
       const unapprovedSubtasks = await Task.countDocuments({
         parentTaskId: task._id,
         isSubtask: true,
         status: { $ne: 'approved' }
       });
       if (unapprovedSubtasks > 0) {
-        return res.status(400).json({ success: false, message: 'All subtasks must be approved before completing the main task.' });
+        return res.status(400).json({ success: false, message: 'All subtasks must be approved before completing this task.' });
       }
     }
 
@@ -2964,15 +2978,15 @@ export const reviewTask = async (req: Request, res: Response) => {
       }
     }
     
-    // Subtask check: If approving a parent task, check if all subtasks are approved
-    if (decision === 'approved' && !task.isSubtask) {
+    // Subtask check: If approving a parent task/subtask, check if all child subtasks are approved
+    if (decision === 'approved') {
       const unapprovedSubtasks = await Task.countDocuments({
         parentTaskId: task._id,
         isSubtask: true,
         status: { $ne: 'approved' }
       });
       if (unapprovedSubtasks > 0) {
-        return res.status(400).json({ success: false, message: 'All subtasks must be approved before completing the main task.' });
+        return res.status(400).json({ success: false, message: 'All subtasks must be approved before completing this task.' });
       }
     }
 
@@ -3156,12 +3170,25 @@ export const createSubtask = async (req: Request, res: Response) => {
       return res.status(404).json({ success: false, message: 'Parent task not found.' });
     }
 
-    if (parentTask.isSubtask) {
-      return res.status(400).json({ success: false, message: 'Subtasks cannot contain other subtasks.' });
-    }
-
     if (parentTask.status === 'approved') {
       return res.status(400).json({ success: false, message: 'Cannot add subtasks to an approved task.' });
+    }
+
+    if (
+      parentTask.status !== 'on_hold' &&
+      !COMPLETED_TASK_STATUSES.includes(parentTask.status) &&
+      parentTask.deadline
+    ) {
+      const parentDeadlineDay = new Date(parentTask.deadline);
+      const todayStart = new Date();
+      parentDeadlineDay.setHours(0, 0, 0, 0);
+      todayStart.setHours(0, 0, 0, 0);
+      if (parentDeadlineDay.getTime() < todayStart.getTime()) {
+        return res.status(400).json({
+          success: false,
+          message: 'Cannot add subtasks to an overdue task. Please extend the task deadline first.',
+        });
+      }
     }
 
     const parsedDeadline = new Date(deadline);
@@ -3176,12 +3203,29 @@ export const createSubtask = async (req: Request, res: Response) => {
     // Check if Dept Admin can create subtasks on this parent
     if (user.role === 'department_admin' && !user.canCreateSuperAdminTasks) {
       const canManageInternal = await isCurrentDeptAdminForInternalTask(user, parentTask);
-      const canManageParent = 
+      const candidateAssigneeIds = Array.from(
+        new Set(
+          [
+            parentTask.assignedTo?.toString(),
+            parentTask.delegatedTo?.toString(),
+            ...(Array.isArray(parentTask.coAssignees)
+              ? parentTask.coAssignees.map((ca: any) => (ca?._id || ca)?.toString())
+              : []),
+          ].filter(Boolean) as string[]
+        )
+      );
+      let isAssignedToSelfOrTeam = false;
+      for (const assigneeId of candidateAssigneeIds) {
+        if (assigneeId === user._id.toString() || (await checkAdminStaffPermission(user._id.toString(), assigneeId))) {
+          isAssignedToSelfOrTeam = true;
+          break;
+        }
+      }
+      const canManageParent =
         parentTask.createdBy.toString() === user._id.toString() ||
         canManageInternal ||
-        (parentTask.assignedTo && parentTask.assignedTo.toString() === user._id.toString()) ||
-        (parentTask.assignedTo && await checkAdminStaffPermission(user._id.toString(), parentTask.assignedTo.toString()));
-        
+        isAssignedToSelfOrTeam;
+
       if (!canManageParent) {
         return res.status(403).json({ success: false, message: 'Forbidden. You do not manage this parent task.' });
       }
@@ -3229,35 +3273,41 @@ export const createSubtask = async (req: Request, res: Response) => {
     const validatedAssignees: ValidatedAssigneeInfo[] = [];
 
     if (uniqueAssigneeIds.length === 0) {
-      return res.status(400).json({ success: false, message: 'At least one assignee is required for subtasks.' });
-    }
-
-    for (const targetId of uniqueAssigneeIds) {
-      const targetUser = await User.findById(targetId);
-      if (!targetUser || !targetUser.isActive) {
-        return res.status(400).json({ success: false, message: `Target assigned user (${targetId}) is invalid or inactive.` });
-      }
-
-      let workflowType: 'super_admin_direct' | 'department_admin' | undefined = undefined;
-
-      if (user.role === 'super_admin' || user.canCreateSuperAdminTasks) {
-        if (targetUser.role === 'department_admin') {
-          workflowType = 'department_admin';
-        } else {
-          workflowType = 'super_admin_direct';
-        }
-      } else if (user.role === 'department_admin') {
-        const hasPermission = await checkAdminStaffPermission(user._id.toString(), targetId);
-        if (!hasPermission) {
-          return res.status(403).json({ success: false, message: `Forbidden. Can only assign to yourself or your active staff (${targetUser.name}).` });
-        }
-        workflowType = 'department_admin';
-      }
-
       validatedAssignees.push({
-        assigneeId: targetId,
-        workflowType
+        assigneeId: null,
+        workflowType:
+          user.role === 'super_admin' || user.canCreateSuperAdminTasks
+            ? 'super_admin_direct'
+            : 'department_admin',
       });
+    } else {
+      for (const targetId of uniqueAssigneeIds) {
+        const targetUser = await User.findById(targetId);
+        if (!targetUser || !targetUser.isActive) {
+          return res.status(400).json({ success: false, message: `Target assigned user (${targetId}) is invalid or inactive.` });
+        }
+
+        let workflowType: 'super_admin_direct' | 'department_admin' | undefined = undefined;
+
+        if (user.role === 'super_admin' || user.canCreateSuperAdminTasks) {
+          if (targetUser.role === 'department_admin') {
+            workflowType = 'department_admin';
+          } else {
+            workflowType = 'super_admin_direct';
+          }
+        } else if (user.role === 'department_admin') {
+          const hasPermission = await checkAdminStaffPermission(user._id.toString(), targetId);
+          if (!hasPermission) {
+            return res.status(403).json({ success: false, message: `Forbidden. Can only assign to yourself or your active staff (${targetUser.name}).` });
+          }
+          workflowType = 'department_admin';
+        }
+
+        validatedAssignees.push({
+          assigneeId: targetId,
+          workflowType
+        });
+      }
     }
 
     const requestedMode = req.body.assignmentMode === 'shared' ? 'shared' : 'individual';
@@ -4179,9 +4229,25 @@ export const deleteTask = async (req: Request, res: Response) => {
       });
     }
 
-    // If deleting a parent task, delete all its subtasks as well
-    if (!task.isSubtask) {
-      await Task.deleteMany({ parentTaskId: task._id });
+    // Recursively delete all descendant subtasks (supports nested subtasks)
+    const descendantIds: mongoose.Types.ObjectId[] = [];
+    const visited = new Set<string>([task._id.toString()]);
+    let frontier: mongoose.Types.ObjectId[] = [task._id as mongoose.Types.ObjectId];
+    while (frontier.length > 0) {
+      const children = await Task.find({ parentTaskId: { $in: frontier } }).select('_id').lean();
+      const nextFrontier: mongoose.Types.ObjectId[] = [];
+      for (const child of children as any[]) {
+        const cid = child._id.toString();
+        if (!visited.has(cid)) {
+          visited.add(cid);
+          descendantIds.push(child._id);
+          nextFrontier.push(child._id);
+        }
+      }
+      frontier = nextFrontier;
+    }
+    if (descendantIds.length > 0) {
+      await Task.deleteMany({ _id: { $in: descendantIds } });
     }
 
     // Delete the task itself
@@ -5247,21 +5313,32 @@ export const holdTask = async (req: Request, res: Response) => {
 
     await task.save();
 
-    // Optionally cascade hold to active subtasks so automated mails pause across the full deck
-    if (!task.isSubtask && holdSubtasks) {
-      const activeSubtasks = await Task.find({
-        parentTaskId: task._id,
-        isSubtask: true,
-        status: { $nin: [...COMPLETED_TASK_STATUSES, 'on_hold'] }
-      });
-      for (const st of activeSubtasks) {
-        st.previousStatus = st.status as any;
-        st.status = 'on_hold';
-        st.pausedAt = now;
-        st.pausedBy = user._id;
-        st.pauseReason = trimmedReason;
-        st.mailNotificationsPaused = true;
-        await st.save();
+    // Optionally cascade hold to active subtasks (including nested subtasks) so automated mails pause across the full deck
+    if (holdSubtasks) {
+      const visitedHold = new Set<string>([task._id.toString()]);
+      let holdFrontier: mongoose.Types.ObjectId[] = [task._id as mongoose.Types.ObjectId];
+      while (holdFrontier.length > 0) {
+        const childSubtasks = await Task.find({
+          parentTaskId: { $in: holdFrontier },
+          isSubtask: true
+        });
+        const nextFrontier: mongoose.Types.ObjectId[] = [];
+        for (const st of childSubtasks) {
+          const sid = st._id.toString();
+          if (visitedHold.has(sid)) continue;
+          visitedHold.add(sid);
+          nextFrontier.push(st._id as mongoose.Types.ObjectId);
+          if (!COMPLETED_TASK_STATUSES.includes(st.status) && st.status !== 'on_hold') {
+            st.previousStatus = st.status as any;
+            st.status = 'on_hold';
+            st.pausedAt = now;
+            st.pausedBy = user._id;
+            st.pauseReason = trimmedReason;
+            st.mailNotificationsPaused = true;
+            await st.save();
+          }
+        }
+        holdFrontier = nextFrontier;
       }
     }
 
@@ -5400,45 +5477,55 @@ export const resumeTask = async (req: Request, res: Response) => {
 
     await task.save();
 
-    if (!task.isSubtask && resumeSubtasks) {
-      const heldSubtasks = await Task.find({
-        parentTaskId: task._id,
-        isSubtask: true,
-        status: 'on_hold'
-      });
-      for (const st of heldSubtasks) {
-        const stRestored =
-          st.previousStatus && !COMPLETED_TASK_STATUSES.includes(st.previousStatus)
-            ? st.previousStatus
-            : 'pending';
-        if (deadlineDeltaMs !== 0 && st.deadline) {
-          const stOld = new Date(st.deadline);
-          const shifted = new Date(Math.min(parsedNewDeadline.getTime(), stOld.getTime() + deadlineDeltaMs));
-          if (shifted.getTime() !== stOld.getTime()) {
-            st.deadlineHistory = st.deadlineHistory || [];
-            st.deadlineHistory.push({
-              oldDeadline: stOld,
-              newDeadline: shifted,
-              changedBy: user._id,
-              changedAt: now,
-              reason: trimmedReason || 'Shifted proportionally on parent resume',
-              type: 'direct_admin'
-            });
-            st.deadline = shifted;
-            if (shifted.getTime() > now.getTime()) {
-              st.dueSoonReminderSent = false;
-              st.dueSoonReminderSentAt = null;
-              st.lastOverdueReminderSentAt = null;
+    if (resumeSubtasks) {
+      const visitedResume = new Set<string>([task._id.toString()]);
+      let resumeFrontier: mongoose.Types.ObjectId[] = [task._id as mongoose.Types.ObjectId];
+      while (resumeFrontier.length > 0) {
+        const childSubtasks = await Task.find({
+          parentTaskId: { $in: resumeFrontier },
+          isSubtask: true
+        });
+        const nextFrontier: mongoose.Types.ObjectId[] = [];
+        for (const st of childSubtasks) {
+          const sid = st._id.toString();
+          if (visitedResume.has(sid)) continue;
+          visitedResume.add(sid);
+          nextFrontier.push(st._id as mongoose.Types.ObjectId);
+          if (st.status !== 'on_hold') continue;
+          const stRestored =
+            st.previousStatus && !COMPLETED_TASK_STATUSES.includes(st.previousStatus)
+              ? st.previousStatus
+              : 'pending';
+          if (deadlineDeltaMs !== 0 && st.deadline) {
+            const stOld = new Date(st.deadline);
+            const shifted = new Date(Math.min(parsedNewDeadline.getTime(), stOld.getTime() + deadlineDeltaMs));
+            if (shifted.getTime() !== stOld.getTime()) {
+              st.deadlineHistory = st.deadlineHistory || [];
+              st.deadlineHistory.push({
+                oldDeadline: stOld,
+                newDeadline: shifted,
+                changedBy: user._id,
+                changedAt: now,
+                reason: trimmedReason || 'Shifted proportionally on parent resume',
+                type: 'direct_admin'
+              });
+              st.deadline = shifted;
+              if (shifted.getTime() > now.getTime()) {
+                st.dueSoonReminderSent = false;
+                st.dueSoonReminderSentAt = null;
+                st.lastOverdueReminderSentAt = null;
+              }
             }
           }
+          st.status = stRestored;
+          st.previousStatus = null;
+          st.pausedAt = null;
+          st.pausedBy = null;
+          st.pauseReason = null;
+          st.mailNotificationsPaused = false;
+          await st.save();
         }
-        st.status = stRestored;
-        st.previousStatus = null;
-        st.pausedAt = null;
-        st.pausedBy = null;
-        st.pauseReason = null;
-        st.mailNotificationsPaused = false;
-        await st.save();
+        resumeFrontier = nextFrontier;
       }
     }
 

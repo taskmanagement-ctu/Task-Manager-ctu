@@ -84,7 +84,10 @@ const TaskCard: React.FC<TaskCardProps> = ({
   );
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const isCreatorSuperAdmin = Boolean(
-    task.createdBy?.role === 'super_admin' || task.createdBy?.universityId === '10001'
+    task.createdBy?.role === 'super_admin' ||
+    task.createdBy?.universityId === '10001' ||
+    task.createdBy?.universityId === '24051' ||
+    String(task.createdBy?.email || '').toLowerCase() === 'vc@ctuniversity.in'
   );
   const creatorDept = task.creatorDepartment || (task.createdBy?.role === 'department_admin' ? task.createdBy?.department : null);
   const isCrossDeptCreator = Boolean(
@@ -169,13 +172,10 @@ const TaskCard: React.FC<TaskCardProps> = ({
   }, [availableAssignees]);
 
   useEffect(() => {
-    if (!task.isSubtask) {
-      api.getTaskProgress(task._id).then(res => setProgress(res.data)).catch(console.error);
-    }
-  }, [task._id, task.isSubtask]);
+    api.getTaskProgress(task._id).then(res => setProgress(res.data)).catch(console.error);
+  }, [task._id]);
 
   const loadSubtasksList = async () => {
-    if (task.isSubtask) return;
     setLoadingSubtasks(true);
     try {
       const res = await api.getSubtasks(task._id);
@@ -200,6 +200,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
   const handleOpenAddSubtask = async (e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isOverdue) return;
     setIsAddingSubtask(true);
     setIsSubtasksOpen(true);
     setSubtaskTitle('');
@@ -208,8 +209,7 @@ const TaskCard: React.FC<TaskCardProps> = ({
     setSubtaskError('');
     setSubtaskSuccess('');
 
-    const defaultAssigneeId = task.assignedTo?._id || task.assignedTo?.id || (internalAssignees.length > 0 ? (internalAssignees[0]._id || internalAssignees[0].id) : '');
-    setSubtaskAssignee(defaultAssigneeId);
+    setSubtaskAssignee('');
 
     if (internalAssignees.length === 0) {
       try {
@@ -240,10 +240,6 @@ const TaskCard: React.FC<TaskCardProps> = ({
       setSubtaskError('Please enter a subtask title.');
       return;
     }
-    if (!subtaskAssignee) {
-      setSubtaskError('Please select an assignee.');
-      return;
-    }
     if (!subtaskDeadline) {
       setSubtaskError('Please select a deadline.');
       return;
@@ -265,11 +261,11 @@ const TaskCard: React.FC<TaskCardProps> = ({
         title: subtaskTitle.trim(),
         description: subtaskDesc.trim() || subtaskTitle.trim(),
         deadline: new Date(subtaskDeadline).toISOString(),
-        assignedTo: subtaskAssignee
+        assignedTo: subtaskAssignee || ''
       });
 
       if (res.success) {
-        setSubtaskSuccess('Subtask created & assigned successfully!');
+        setSubtaskSuccess(subtaskAssignee ? 'Subtask created & assigned successfully!' : 'Unassigned subtask created successfully!');
         await Promise.all([
           loadSubtasksList(),
           api.getTaskProgress(task._id).then(r => setProgress(r.data)).catch(console.error)
@@ -298,14 +294,45 @@ const TaskCard: React.FC<TaskCardProps> = ({
   const isCompleted = task.status === 'completed' || task.status === 'approved';
   const isSubmitted = task.status === 'submitted_for_review';
   const isOnHold = task.status === 'on_hold';
-  const canAddSubtask = !task.isSubtask && !isCompleted && !isOnHold && (
-    currentUser?.role === 'super_admin' ||
-    currentUser?.role === 'department_admin'
+  const teamAssigneeIdSet = new Set(
+    (availableAssignees && availableAssignees.length > 0 ? availableAssignees : internalAssignees)
+      .map((u: any) => (u?._id || u?.id)?.toString())
+      .filter(Boolean)
   );
+  const taskAssigneesList = [
+    task.assignedTo,
+    task.delegatedTo,
+    ...(Array.isArray(task.coAssignees) ? task.coAssignees : []),
+  ].filter(Boolean);
+  const isAssignedToMyTeam = Boolean(
+    currentUser?.role === 'department_admin' &&
+    taskAssigneesList.some((assignee: any) => {
+      const aId = (assignee?._id || assignee?.id || assignee)?.toString();
+      if (aId && teamAssigneeIdSet.has(aId)) return true;
+      if (
+        assignee &&
+        typeof assignee === 'object' &&
+        assignee.role !== 'super_admin' &&
+        currentUser?.department &&
+        assignee.department &&
+        areDepartmentsEqual(currentUser.department, assignee.department)
+      ) {
+        return true;
+      }
+      return false;
+    })
+  );
+  const canAddSubtask =
+    !isCompleted &&
+    (isSuperAdmin ||
+      isCreator ||
+      isCreatorDeptAdmin ||
+      isDeptAdminForInternalTask ||
+      (currentUser?.role === 'department_admin' && (isAssigned || isAssignedToMyTeam)));
 
   // Card Deck detection
   const subtaskCount = (task.subtasks?.length ?? 0) || task.subtaskCount || progress?.total || 0;
-  const hasDeck = !task.isSubtask && subtaskCount > 0;
+  const hasDeck = subtaskCount > 0;
 
   // Calculate urgency from deadline (frozen at submission/completion if submitted/completed)
   const rawUrgency = calculateUrgency(task);
@@ -578,8 +605,8 @@ const TaskCard: React.FC<TaskCardProps> = ({
             </div>
           )}
 
-          {/* ── Subtasks Downwards Section for Main Tasks ── */}
-          {!task.isSubtask && (
+          {/* ── Subtasks Downwards Section ── */}
+          {(canAddSubtask || subtaskCount > 0) && (
             <div className="tc-subtasks-section" onClick={(e) => e.stopPropagation()}>
               <div className="tc-subtasks-header">
                 <div className="tc-subtasks-header-left">
@@ -604,15 +631,24 @@ const TaskCard: React.FC<TaskCardProps> = ({
                 {canAddSubtask && !isAddingSubtask && (
                   <button
                     type="button"
-                    className="tc-add-subtask-action-btn"
+                    className={`tc-add-subtask-action-btn ${isOverdue ? 'is-disabled' : ''}`}
                     onClick={handleOpenAddSubtask}
-                    title="Add subtask directly downwards"
+                    disabled={isOverdue}
+                    title={isOverdue ? 'Task is overdue. Extend the task deadline to add subtasks.' : 'Add subtask directly downwards'}
                   >
                     <Plus size={13} />
                     <span>Add Subtask</span>
                   </button>
                 )}
               </div>
+
+              {/* Compact empty-state slot fills extra row height cleanly */}
+              {subtaskCount === 0 && !isAddingSubtask && !isSubtasksOpen && (
+                <div className={`tc-subtasks-empty-slot ${isOverdue ? 'is-overdue' : ''}`}>
+                  <ListTree size={13} />
+                  <span>{isOverdue ? 'Overdue — extend deadline to add subtasks' : 'No subtasks yet'}</span>
+                </div>
+              )}
 
               {/* Progress Bar for subtasks */}
               {progress && progress.total > 0 && !isCompleted && (
@@ -677,13 +713,13 @@ const TaskCard: React.FC<TaskCardProps> = ({
 
                   <div className="tc-subtask-grid-2">
                     <div className="tc-subtask-input-group">
-                      <label className="tc-subtask-label">Assign To *</label>
+                      <label className="tc-subtask-label">Assign To (Optional)</label>
                       <select
                         className="tc-subtask-select"
                         value={subtaskAssignee}
                         onChange={(e) => setSubtaskAssignee(e.target.value)}
                       >
-                        <option value="">-- Select Assignee --</option>
+                        <option value="">-- Leave Unassigned --</option>
                         {internalAssignees.map(u => {
                           const uid = u._id || u.id;
                           return (
