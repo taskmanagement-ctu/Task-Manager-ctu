@@ -58,8 +58,8 @@ const SystemSettingsModal: React.FC = () => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    if (file.size > 10 * 1024 * 1024) {
-      setError('Selected image is too large (max 10MB). Please select a smaller file.');
+    if (file.size > 2 * 1024 * 1024) {
+      setError('Selected image is too large (max 2MB). Please select a file 2MB or smaller.');
       return;
     }
 

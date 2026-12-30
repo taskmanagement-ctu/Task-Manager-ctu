@@ -4,6 +4,9 @@
  * to drastically reduce bandwidth and storage while preserving visual quality.
  */
 
+export const MAX_FILE_SIZE_MB = 2;
+export const MAX_FILE_SIZE_BYTES = MAX_FILE_SIZE_MB * 1024 * 1024;
+
 export interface CompressedFileResult {
   file: File;
   originalSize: number;

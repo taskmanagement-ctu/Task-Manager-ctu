@@ -2,7 +2,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { Search, ChevronDown, ChevronUp, Paperclip, FileText, Star, Building2, MessageSquare, Video, Plus, Check, X, Layers, ArrowLeft, ExternalLink, Trash2, User, Users, Clock, AlignLeft, FileSpreadsheet, Image as ImageIcon, File as FileIcon, Download, Loader2, CheckCircle2, FolderUp, AlertCircle, Send, Calendar, CalendarPlus, Edit3, CheckCheck, XCircle, Info, Zap, Play, RotateCcw, PauseCircle, PlayCircle } from 'lucide-react';
 import { api } from '../services/api';
 import { calculateUrgency, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
-import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
+import { processMultipleFiles, CompressedFileResult, formatBytes, MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB } from '../utils/fileCompressor';
 import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ListRowSkeletons } from './Skeleton';
@@ -330,7 +330,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
   // Compact Metadata Details Toggle
   const [showMoreDetails, setShowMoreDetails] = useState<boolean>(false);
 
-  // Assignee Direct Work File Upload (<5MB, Any format)
+  // Assignee Direct Work File Upload (<=2MB, Any format)
   const [isUploadingWorkFile, setIsUploadingWorkFile] = useState(false);
   const [workFileError, setWorkFileError] = useState('');
   const [workFileSuccess, setWorkFileSuccess] = useState('');
@@ -342,12 +342,11 @@ const TaskModal: React.FC<TaskModalProps> = ({
     setWorkFileError('');
     setWorkFileSuccess('');
 
-    // Strict 5MB limit check per file
-    const MAX_SIZE = 5 * 1024 * 1024;
-    const oversizedFiles = files.filter(f => f.size > MAX_SIZE);
+    // Strict 2MB limit check per file
+    const oversizedFiles = files.filter(f => f.size > MAX_FILE_SIZE_BYTES);
     if (oversizedFiles.length > 0) {
       setWorkFileError(
-        `File "${oversizedFiles[0].name}" (${(oversizedFiles[0].size / (1024 * 1024)).toFixed(2)} MB) exceeds the 5MB limit. Please select files under 5MB.`
+        `File "${oversizedFiles[0].name}" (${(oversizedFiles[0].size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_FILE_SIZE_MB}MB limit. Please select files ${MAX_FILE_SIZE_MB}MB or smaller.`
       );
       if (workFileInputRef.current) workFileInputRef.current.value = '';
       return;
@@ -479,7 +478,17 @@ const TaskModal: React.FC<TaskModalProps> = ({
     try {
       setIsModalCompressing(true);
       const results = await processMultipleFiles(files);
-      setModalCommentFiles(prev => [...prev, ...results]);
+      const valid = results.filter(r => r.file.size <= MAX_FILE_SIZE_BYTES);
+      const oversized = results.filter(r => r.file.size > MAX_FILE_SIZE_BYTES);
+      if (oversized.length > 0) {
+        setCommentError(`File "${oversized[0].file.name}" (${formatBytes(oversized[0].file.size)}) exceeds the ${MAX_FILE_SIZE_MB}MB limit.`);
+        oversized.forEach(o => { if (o.previewUrl) URL.revokeObjectURL(o.previewUrl); });
+      } else {
+        setCommentError('');
+      }
+      if (valid.length > 0) {
+        setModalCommentFiles(prev => [...prev, ...valid]);
+      }
     } catch (err) {
       console.error('Failed to compress modal comment files:', err);
     } finally {
@@ -1606,10 +1615,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
         }
       }
 
-      const MAX_SIZE = 5 * 1024 * 1024;
-      const oversized = reviewFiles.filter(f => f.size > MAX_SIZE);
+      const oversized = reviewFiles.filter(f => f.size > MAX_FILE_SIZE_BYTES);
       if (oversized.length > 0) {
-        setFileError(`File "${oversized[0].name}" exceeds the 5MB limit. Please select files under 5MB.`);
+        setFileError(`File "${oversized[0].name}" exceeds the ${MAX_FILE_SIZE_MB}MB limit. Please select files ${MAX_FILE_SIZE_MB}MB or smaller.`);
         setLoading(false);
         return;
       }
@@ -2487,7 +2495,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
               </div>
             )}
 
-            {/* Assignee Deliverables & Work Files (Compact Direct Upload <5MB) & Inline Comments */}
+            {/* Assignee Deliverables & Work Files (Compact Direct Upload <=2MB) & Inline Comments */}
             <div className="tm-deliverables-card">
               {/* Deliverables Header */}
               <div className="tm-deliverables-header">
@@ -2505,7 +2513,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   )}
                   {canPerformStaffActions && (
                     <span className="tm-deliv-spec-inline">
-                      Max 5 MB • Any format
+                      Max 2 MB • Any format
                     </span>
                   )}
                 </div>
@@ -2585,7 +2593,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => { if ((e.key === 'Enter' || e.key === ' ') && !isUploadingWorkFile) workFileInputRef.current?.click(); }}
-                    title="Click here to upload files (max 5 MB each)"
+                    title="Click here to upload files (max 2 MB each)"
                   >
                     <div className="tm-compact-dropzone-left">
                       <div className="tm-compact-drop-icon">
@@ -2593,7 +2601,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       </div>
                       <div className="tm-compact-drop-text">
                         <span className="tm-compact-drop-main">Click to attach deliverable files or proofs</span>
-                        <span className="tm-compact-drop-sub">(PDF, Docs, Excel, Images, ZIP — max 5 MB)</span>
+                        <span className="tm-compact-drop-sub">(PDF, Docs, Excel, Images, ZIP — max 2 MB)</span>
                       </div>
                     </div>
                     <span className="tm-compact-browse-btn">
@@ -2790,7 +2798,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       className="tm-comment-attach-btn"
                       onClick={() => modalCommentFileInputRef.current?.click()}
                       disabled={isPostingComment || isModalCompressing}
-                      title="Attach file / image (auto-compressed)"
+                      title="Attach file / image (auto-compressed, max 2 MB)"
                     >
                       <Paperclip size={13} />
                     </button>
@@ -4450,14 +4458,13 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   onChange={async (e) => {
                     if (e.target.files) {
                       const selected = Array.from(e.target.files);
-                      const MAX_SIZE = 5 * 1024 * 1024;
-                      const oversized = selected.filter(f => f.size > MAX_SIZE);
+                      const compressed = await compressFiles(selected);
+                      const oversized = compressed.filter(f => f.size > MAX_FILE_SIZE_BYTES);
                       if (oversized.length > 0) {
-                        setFileError(`File "${oversized[0].name}" (${(oversized[0].size / (1024 * 1024)).toFixed(2)} MB) exceeds the 5MB limit.`);
+                        setFileError(`File "${oversized[0].name}" (${(oversized[0].size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_FILE_SIZE_MB}MB limit. Please select files ${MAX_FILE_SIZE_MB}MB or smaller.`);
                         if (reviewFileInputRef.current) reviewFileInputRef.current.value = '';
                         return;
                       }
-                      const compressed = await compressFiles(selected);
                       if (task.requiredCompletionExtensions?.length) {
                         const invalid = compressed.filter(f => {
                           const parts = f.name.split('.');

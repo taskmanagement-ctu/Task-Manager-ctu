@@ -19,6 +19,10 @@ import {
   findActiveDepartmentAdmin,
   resolveCanonicalDepartmentName,
 } from '../services/departmentAdminHandoff';
+import {
+  MAX_UPLOAD_FILE_SIZE_BYTES,
+  MAX_UPLOAD_FILE_SIZE_MB,
+} from '../middleware/upload';
 
 const escapeRegexStr = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -444,6 +448,14 @@ export const createTask = async (req: Request, res: Response) => {
     // Handle File Uploads via GridFSBucket (stored once for all task copies)
     const attachmentIds: mongoose.Types.ObjectId[] = [];
     if (req.files && Array.isArray(req.files) && req.files.length > 0) {
+      for (const file of req.files as Express.Multer.File[]) {
+        if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
+          return res.status(400).json({
+            success: false,
+            message: `File "${file.originalname}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_UPLOAD_FILE_SIZE_MB}MB limit. Please upload files ${MAX_UPLOAD_FILE_SIZE_MB}MB or smaller.`,
+          });
+        }
+      }
       const db = mongoose.connection.db;
       if (db) {
         const bucket = new mongoose.mongo.GridFSBucket(db, {
@@ -2702,8 +2714,8 @@ export const submitReview = async (req: Request, res: Response) => {
     if (task.requiredCompletionExtensions && task.requiredCompletionExtensions.length > 0) {
       const files = req.files as Express.Multer.File[] || [];
       for (const file of files) {
-        if (file.size > 5 * 1024 * 1024) {
-          return res.status(400).json({ success: false, message: `File "${file.originalname}" exceeds the 5MB limit. Please select files smaller than 5MB.` });
+        if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
+          return res.status(400).json({ success: false, message: `File "${file.originalname}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_UPLOAD_FILE_SIZE_MB}MB limit. Please select files ${MAX_UPLOAD_FILE_SIZE_MB}MB or smaller.` });
         }
       }
       const fileExts = files.map(f => {
@@ -2734,8 +2746,8 @@ export const submitReview = async (req: Request, res: Response) => {
     // Handle File Uploads via GridFSBucket for completionAttachments
     const uploadedReviewFiles = (req.files as Express.Multer.File[]) || [];
     for (const file of uploadedReviewFiles) {
-      if (file.size > 5 * 1024 * 1024) {
-        return res.status(400).json({ success: false, message: `File "${file.originalname}" exceeds the 5MB limit. Please select files smaller than 5MB.` });
+      if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
+        return res.status(400).json({ success: false, message: `File "${file.originalname}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_UPLOAD_FILE_SIZE_MB}MB limit. Please select files ${MAX_UPLOAD_FILE_SIZE_MB}MB or smaller.` });
       }
     }
     const attachmentIds: mongoose.Types.ObjectId[] = [];
@@ -3852,6 +3864,16 @@ export const addTaskComment = async (req: Request, res: Response) => {
       task.comments = [];
     }
 
+    // Strict 2MB size limit check for chat attachments
+    for (const file of files) {
+      if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
+        return res.status(400).json({
+          success: false,
+          message: `File "${file.originalname}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_UPLOAD_FILE_SIZE_MB}MB limit. Please upload files ${MAX_UPLOAD_FILE_SIZE_MB}MB or smaller.`,
+        });
+      }
+    }
+
     // Process file attachments via GridFSBucket
     const attachmentIds: mongoose.Types.ObjectId[] = [];
     if (files.length > 0) {
@@ -4268,7 +4290,7 @@ export const deleteTask = async (req: Request, res: Response) => {
 };
  
 // POST /api/tasks/:id/attachments
-// Allows assignee/staff/admin to upload deliverables/files (<5MB, any format)
+// Allows assignee/staff/admin to upload deliverables/files (<=2MB, any format)
 export const uploadTaskAttachments = async (req: Request, res: Response) => {
   try {
     const { id } = req.params;
@@ -4316,13 +4338,12 @@ export const uploadTaskAttachments = async (req: Request, res: Response) => {
       return res.status(400).json({ success: false, message: 'Please select at least one file to upload.' });
     }
 
-    // Strict 5MB size limit check for each file
-    const MAX_FILE_SIZE = 5 * 1024 * 1024;
+    // Strict 2MB size limit check for each file
     for (const file of files) {
-      if (file.size > MAX_FILE_SIZE) {
+      if (file.size > MAX_UPLOAD_FILE_SIZE_BYTES) {
         return res.status(400).json({
           success: false,
-          message: `File "${file.originalname}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the 5MB limit. Please upload files under 5MB.`
+          message: `File "${file.originalname}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the ${MAX_UPLOAD_FILE_SIZE_MB}MB limit. Please upload files ${MAX_UPLOAD_FILE_SIZE_MB}MB or smaller.`
         });
       }
     }

@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { api, Task, TaskComment, User } from '../services/api';
 import { ChatDrawerSkeleton } from './Skeleton';
-import { processMultipleFiles, CompressedFileResult, formatBytes } from '../utils/fileCompressor';
+import { processMultipleFiles, CompressedFileResult, formatBytes, MAX_FILE_SIZE_BYTES, MAX_FILE_SIZE_MB } from '../utils/fileCompressor';
 import './TaskChatDrawer.css';
 
 const getAttachmentCategory = (filename: string) => {
@@ -118,7 +118,21 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
       setIsCompressing(true);
       setCompressStatus(`Optimizing ${files.length} file${files.length > 1 ? 's' : ''}...`);
       const results = await processMultipleFiles(files);
-      setStagedFiles((prev) => [...prev, ...results]);
+      const valid = results.filter((r) => r.file.size <= MAX_FILE_SIZE_BYTES);
+      const oversized = results.filter((r) => r.file.size > MAX_FILE_SIZE_BYTES);
+      if (oversized.length > 0) {
+        setError(
+          `"${oversized[0].file.name}" (${formatBytes(oversized[0].file.size)}) exceeds the ${MAX_FILE_SIZE_MB}MB limit. Only files ${MAX_FILE_SIZE_MB}MB or smaller are allowed.`
+        );
+      } else {
+        setError('');
+      }
+      if (valid.length > 0) {
+        setStagedFiles((prev) => [...prev, ...valid]);
+      }
+      oversized.forEach((o) => {
+        if (o.previewUrl) URL.revokeObjectURL(o.previewUrl);
+      });
     } catch (err: any) {
       console.error('File compression error:', err);
       setError('Failed to process some attachments.');
@@ -858,7 +872,7 @@ const TaskChatDrawer: React.FC<TaskChatDrawerProps> = ({
               className="task-chat-attach-btn"
               onClick={() => fileInputRef.current?.click()}
               disabled={sending || isCompressing}
-              title="Attach files / images (auto-compressed)"
+              title="Attach files / images (auto-compressed, max 2 MB each)"
             >
               <Paperclip size={17} />
             </button>

@@ -22,17 +22,20 @@ const fileFilter = (
   }
 };
 
+export const MAX_UPLOAD_FILE_SIZE_MB = 2;
+export const MAX_UPLOAD_FILE_SIZE_BYTES = MAX_UPLOAD_FILE_SIZE_MB * 1024 * 1024;
+
 export const uploadFile = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 5 * 1024 * 1024, // 5MB limit
+    fileSize: MAX_UPLOAD_FILE_SIZE_BYTES, // Strict 2MB limit for all files
   },
 });
 
 export const uploadAny = multer({
   storage,
   limits: {
-    fileSize: 250 * 1024 * 1024, // 250MB limit to support video and document uploads
+    fileSize: MAX_UPLOAD_FILE_SIZE_BYTES, // Strict 2MB limit for all files
   },
 });

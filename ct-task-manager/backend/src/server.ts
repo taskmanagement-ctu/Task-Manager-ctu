@@ -42,7 +42,13 @@ app.use('/api', routes);
 // Global Error Handler to catch any route errors without crashing
 app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
   console.error('Unhandled route error:', err);
-  res.status(500).json({
+  if (err?.code === 'LIMIT_FILE_SIZE') {
+    return res.status(400).json({
+      success: false,
+      message: 'File exceeds the 2MB limit. Please upload files 2MB or smaller.',
+    });
+  }
+  res.status(err?.status || 500).json({
     success: false,
     message: err.message || 'Internal server error',
   });

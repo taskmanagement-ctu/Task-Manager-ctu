@@ -360,6 +360,13 @@ const VerifiedUsersPage = () => {
   const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (file) {
+      if (file.size > 2 * 1024 * 1024) {
+        setSelectedFile(null);
+        setImportResult(null);
+        setUploadError(`File "${file.name}" (${(file.size / (1024 * 1024)).toFixed(2)} MB) exceeds the 2MB limit. Please select a file 2MB or smaller.`);
+        if (fileInputRef.current) fileInputRef.current.value = '';
+        return;
+      }
       setSelectedFile(file);
       setImportResult(null);
       setUploadError('');
@@ -744,7 +751,7 @@ const VerifiedUsersPage = () => {
             Bulk Import Staff (Excel / CSV)
           </h2>
           <p className="vu-card-description">
-            Upload an Excel (.xlsx) or CSV file containing verified staff records (columns: ID, Name, Email, Phone No, Department).
+            Upload an Excel (.xlsx) or CSV file (max 2 MB) containing verified staff records (columns: ID, Name, Email, Phone No, Department).
           </p>
 
           <div className="vu-upload-area">

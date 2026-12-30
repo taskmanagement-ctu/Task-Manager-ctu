@@ -155,6 +155,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
   const [inlineAssignDeptFilter, setInlineAssignDeptFilter] = useState<string>('all');
   const [isInlineChipsExpanded, setIsInlineChipsExpanded] = useState(false);
   const [isSubtasksExpanded, setIsSubtasksExpanded] = useState(false);
+  const [fileSizeError, setFileSizeError] = useState('');
   const inlineAssignDropdownRef = useRef<HTMLDivElement>(null);
 
   const handleAddInlineSubtask = () => {
@@ -1698,7 +1699,7 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
           
           <div className="ct-upload-area" onClick={() => fileInputRef.current?.click()}>
             <UploadCloud size={24} />
-            <p>Drag and drop files or click<br/>to browse</p>
+            <p>Drag and drop files or click<br/>to browse <span style={{ display: 'block', fontSize: '0.72rem', color: '#64748b', marginTop: '0.2rem' }}>(Max 2 MB per file)</span></p>
             <input 
               type="file" 
               multiple 
@@ -1708,17 +1709,33 @@ const CreateTaskView: React.FC<CreateTaskViewProps> = ({ onSubmit, onCancel, ava
                 if (e.target.files) {
                   const rawFiles = Array.from(e.target.files!);
                   const compressed = await compressFiles(rawFiles);
-                  setTasksToCreate(prev => {
-                    const n = [...prev];
-                    const task = { ...n[activeTab] };
-                    task.files = compressed;
-                    n[activeTab] = task;
-                    return n;
-                  });
+                  const MAX_SIZE = 2 * 1024 * 1024;
+                  const valid = compressed.filter(f => f.size <= MAX_SIZE);
+                  const oversized = compressed.filter(f => f.size > MAX_SIZE);
+                  if (oversized.length > 0) {
+                    setFileSizeError(`"${oversized[0].name}" (${(oversized[0].size / (1024 * 1024)).toFixed(2)} MB) exceeds the 2MB limit. Only files 2MB or smaller are allowed.`);
+                  } else {
+                    setFileSizeError('');
+                  }
+                  if (valid.length > 0) {
+                    setTasksToCreate(prev => {
+                      const n = [...prev];
+                      const task = { ...n[activeTab] };
+                      task.files = valid;
+                      n[activeTab] = task;
+                      return n;
+                    });
+                  }
+                  e.target.value = '';
                 }
               }}
             />
           </div>
+          {fileSizeError && (
+            <div style={{ marginTop: '0.45rem', padding: '0.45rem 0.65rem', background: '#fef2f2', border: '1px solid #fecaca', borderRadius: '6px', color: '#b91c1c', fontSize: '0.76rem', fontWeight: 500 }}>
+              {fileSizeError}
+            </div>
+          )}
           {tasksToCreate[activeTab].files.length > 0 && (
             <div className="ct-files-list">
               {tasksToCreate[activeTab].files.map((file, i) => (

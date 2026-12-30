@@ -134,7 +134,7 @@ router.patch('/:id/submit-review', uploadAny.array('attachments'), submitReview)
 router.patch('/:id/withdraw-review', withdrawReview);
 
 // @route   POST /api/tasks/:id/attachments
-// @desc    Upload deliverables/files for a task (any format, < 5MB)
+// @desc    Upload deliverables/files for a task (any format, <= 2MB)
 // @access  Assignee, staff, creator, admins
 router.post('/:id/attachments', uploadAny.array('attachments'), uploadTaskAttachments);
 
