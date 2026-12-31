@@ -1,5 +1,5 @@
 @echo off
-setlocal EnableExtensions EnableDelayedExpansion
+setlocal EnableExtensions
 title Setup Portable Local MongoDB (No Admin) - CTU Task Manager
 
 :: ============================================================================
@@ -46,27 +46,16 @@ set "MONGOD="
 if exist "%MONGO_BIN%\mongod.exe" set "MONGOD=%MONGO_BIN%\mongod.exe"
 if not defined MONGOD for /f "delims=" %%I in ('where mongod 2^>nul') do if not defined MONGOD set "MONGOD=%%I"
 if not defined MONGOD (
-    for /f "delims=" %%I in ('powershell -NoProfile -Command "(Get-ChildItem 'C:\Program Files\MongoDB' -Recurse -Filter 'mongod.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName"') do set "MONGOD=%%I"
+    for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "(Get-ChildItem 'C:\Program Files\MongoDB' -Recurse -Filter 'mongod.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName"`) do set "MONGOD=%%I"
 )
 
 if not defined MONGOD (
-    echo [INFO] mongod.exe not found. Downloading portable MongoDB Server ZIP...
+    echo [INFO] mongod.exe not found. Downloading portable MongoDB Server ZIP ^(~741 MB^)...
     echo        This does NOT require Administrator rights.
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$ErrorActionPreference = 'Stop'; " ^
-        "$ProgressPreference = 'SilentlyContinue'; " ^
-        "$zip = Join-Path $env:TEMP 'mongodb-server.zip'; " ^
-        "$ext = Join-Path $env:TEMP 'mongodb-server-extract'; " ^
-        "if (Test-Path $ext) { Remove-Item $ext -Recurse -Force }; " ^
-        "Invoke-WebRequest -Uri '%SERVER_ZIP_URL%' -OutFile $zip -UseBasicParsing; " ^
-        "Expand-Archive -Path $zip -DestinationPath $ext -Force; " ^
-        "$binSrc = (Get-ChildItem -Path $ext -Recurse -Directory -Filter 'bin' | Select-Object -First 1).FullName; " ^
-        "if (-not $binSrc) { throw 'Could not find bin folder in MongoDB Server ZIP' }; " ^
-        "Copy-Item -Path (Join-Path $binSrc '*') -Destination '%MONGO_BIN%' -Force; " ^
-        "Remove-Item $zip, $ext -Recurse -Force -ErrorAction SilentlyContinue"
+    call :DOWNLOAD_AND_EXTRACT_BIN "%SERVER_ZIP_URL%" "mongodb-server"
     if errorlevel 1 (
         echo [ERROR] Failed to download/extract portable MongoDB Server ZIP.
-        echo         Check internet access or download manually from:
+        echo         Check internet/firewall access or download manually from:
         echo         https://www.mongodb.com/try/download/community ^(choose Package: zip^)
         echo         and extract bin\* into: %MONGO_BIN%
         goto FAIL
@@ -85,18 +74,16 @@ echo [OK] Found mongod: %MONGOD%
 :: ============================================================================
 echo.
 echo [2/6] Starting local MongoDB process on 127.0.0.1:27017...
-set "PORT_OPEN=0"
 powershell -NoProfile -Command "if ((Test-NetConnection -ComputerName 127.0.0.1 -Port 27017 -WarningAction SilentlyContinue).TcpTestSucceeded) { exit 0 } else { exit 1 }" >nul 2>&1
-if not errorlevel 1 set "PORT_OPEN=1"
-
-if "%PORT_OPEN%"=="1" (
+if not errorlevel 1 (
     echo [OK] MongoDB is already listening on 127.0.0.1:27017.
 ) else (
     powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$cmd = '\"%MONGOD%\" --dbpath \"%MONGO_DATA%\" --logpath \"%MONGO_LOG_FILE%\" --bind_ip 127.0.0.1 --port 27017'; " ^
+        "$q = [char]34; " ^
+        "$cmd = $q + $env:MONGOD + $q + ' --dbpath ' + $q + $env:MONGO_DATA + $q + ' --logpath ' + $q + $env:MONGO_LOG_FILE + $q + ' --bind_ip 127.0.0.1 --port 27017'; " ^
         "$wmi = [wmiclass]'Win32_Process'; " ^
-        "$res = $wmi.Create($cmd, '%MONGO_HOME%', $null); " ^
-        "if ($res.ReturnValue -ne 0) { exit $res.ReturnValue }"
+        "$res = $wmi.Create($cmd, $env:MONGO_HOME, $null); " ^
+        "if ($res.ReturnValue -ne 0) { Write-Host ('[ERROR] Win32_Process.Create returned ' + $res.ReturnValue); exit $res.ReturnValue }"
     if errorlevel 1 (
         echo [ERROR] Failed to launch mongod.exe.
         goto FAIL
@@ -134,26 +121,15 @@ if not defined MONGODUMP if exist "%USERPROFILE%\MongoDB\bin\mongodump.exe" set 
 if not defined MONGORESTORE if exist "%USERPROFILE%\MongoDB\bin\mongorestore.exe" set "MONGORESTORE=%USERPROFILE%\MongoDB\bin\mongorestore.exe"
 
 if not defined MONGODUMP (
-    for /f "delims=" %%I in ('powershell -NoProfile -Command "(Get-ChildItem 'C:\Program Files\MongoDB\Tools' -Recurse -Filter 'mongodump.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName"') do set "MONGODUMP=%%I"
+    for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "(Get-ChildItem 'C:\Program Files\MongoDB\Tools' -Recurse -Filter 'mongodump.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName"`) do set "MONGODUMP=%%I"
 )
 if not defined MONGORESTORE (
-    for /f "delims=" %%I in ('powershell -NoProfile -Command "(Get-ChildItem 'C:\Program Files\MongoDB\Tools' -Recurse -Filter 'mongorestore.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName"') do set "MONGORESTORE=%%I"
+    for /f "usebackq delims=" %%I in (`powershell -NoProfile -Command "(Get-ChildItem 'C:\Program Files\MongoDB\Tools' -Recurse -Filter 'mongorestore.exe' -ErrorAction SilentlyContinue | Select-Object -First 1).FullName"`) do set "MONGORESTORE=%%I"
 )
 
 if not defined MONGODUMP (
-    echo [INFO] Downloading portable MongoDB Database Tools ZIP...
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$ErrorActionPreference = 'Stop'; " ^
-        "$ProgressPreference = 'SilentlyContinue'; " ^
-        "$zip = Join-Path $env:TEMP 'mongodb-tools.zip'; " ^
-        "$ext = Join-Path $env:TEMP 'mongodb-tools-extract'; " ^
-        "if (Test-Path $ext) { Remove-Item $ext -Recurse -Force }; " ^
-        "Invoke-WebRequest -Uri '%TOOLS_ZIP_URL%' -OutFile $zip -UseBasicParsing; " ^
-        "Expand-Archive -Path $zip -DestinationPath $ext -Force; " ^
-        "$binSrc = (Get-ChildItem -Path $ext -Recurse -Directory -Filter 'bin' | Select-Object -First 1).FullName; " ^
-        "if (-not $binSrc) { throw 'Could not find bin folder in Database Tools ZIP' }; " ^
-        "Copy-Item -Path (Join-Path $binSrc '*') -Destination '%MONGO_BIN%' -Force; " ^
-        "Remove-Item $zip, $ext -Recurse -Force -ErrorAction SilentlyContinue"
+    echo [INFO] Downloading portable MongoDB Database Tools ZIP ^(~67 MB^)...
+    call :DOWNLOAD_AND_EXTRACT_BIN "%TOOLS_ZIP_URL%" "mongodb-tools"
     if errorlevel 1 (
         echo [ERROR] Failed to download/extract MongoDB Database Tools ZIP.
         echo         Download manually from https://www.mongodb.com/try/download/database-tools ^(choose zip^)
@@ -176,95 +152,92 @@ echo [OK] Found mongodump:    %MONGODUMP%
 echo [OK] Found mongorestore: %MONGORESTORE%
 
 :: ============================================================================
-:: 4. Read Atlas MONGODB_URI from backend\.env or prompt user
+:: 4-6. Read Atlas URI, Dump, Restore, and Update backend\.env (No BOM)
+::      Done in PowerShell to avoid cmd.exe mangling &, !, %, or ^ in URIs.
 :: ============================================================================
 echo.
-echo [4/6] Getting MongoDB Atlas URI for migration...
-set "ATLAS_URI="
-set "DB_NAME=ct_task_manager"
-
-if exist "%ENV_FILE%" (
-    for /f "usebackq delims=" %%U in (`powershell -NoProfile -Command "$m = Get-Content -LiteralPath '%ENV_FILE%' | Where-Object { $_ -match '^MONGODB_URI=' } | Select-Object -First 1; if ($m) { ($m -replace '^MONGODB_URI=','').Trim().Trim('\"').Trim([char]39) }"`) do set "ATLAS_URI=%%U"
-    for /f "usebackq delims=" %%D in (`powershell -NoProfile -Command "$m = Get-Content -LiteralPath '%ENV_FILE%' | Where-Object { $_ -match '^DATABASE_NAME=' } | Select-Object -First 1; if ($m) { ($m -replace '^DATABASE_NAME=','').Trim().Trim('\"').Trim([char]39) }"`) do set "DB_NAME=%%D"
-)
-
-set "IS_LOCAL_URI=0"
-if defined ATLAS_URI (
-    echo !ATLAS_URI! | findstr /I "127.0.0.1 localhost" >nul 2>&1
-    if not errorlevel 1 set "IS_LOCAL_URI=1"
-)
-
-if not defined ATLAS_URI (
-    echo [INFO] No MONGODB_URI found in backend\.env.
-    if "%NO_PAUSE%"=="0" set /p "ATLAS_URI=Paste your MongoDB Atlas URI (or leave blank to skip migration): "
-) else if "%IS_LOCAL_URI%"=="1" (
-    echo [INFO] backend\.env already points to a local MongoDB URI.
-    set "ATLAS_URI="
-    if "%NO_PAUSE%"=="0" set /p "ATLAS_URI=Paste an Atlas URI to migrate now (or press Enter to skip migration): "
-) else (
-    echo [OK] Found Atlas MONGODB_URI in: %ENV_FILE%
-)
-
-:: ============================================================================
-:: 5. Dump from Atlas and Restore to Local MongoDB
-:: ============================================================================
-echo.
+echo [4/6] Checking MongoDB Atlas URI from backend\.env...
 echo [5/6] Migrating data from Atlas to local MongoDB...
-
-if not defined ATLAS_URI (
-    echo [SKIP] Skipping Atlas dump/restore because no Atlas URI was provided.
-) else (
-    for /f %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyy-MM-dd_HH-mm-ss"') do set "STAMP=%%T"
-    set "BACKUP_DIR=%BACKUP_ROOT%\!STAMP!"
-    if not exist "!BACKUP_DIR!" mkdir "!BACKUP_DIR!"
-
-    echo [INFO] Dumping Atlas database to: !BACKUP_DIR!
-    "%MONGODUMP%" --uri="!ATLAS_URI!" --out="!BACKUP_DIR!"
-    if errorlevel 1 (
-        echo.
-        echo [ERROR] mongodump failed! Check your Atlas URI, internet connection,
-        echo         and that this PC's IP is allowed in MongoDB Atlas Network Access.
-        echo         Your .env file was NOT modified.
-        goto FAIL
-    )
-
-    echo [INFO] Restoring backup into local MongoDB (%LOCAL_URI%)...
-    "%MONGORESTORE%" --uri="%LOCAL_URI%" "!BACKUP_DIR!"
-    if errorlevel 1 (
-        echo.
-        echo [ERROR] mongorestore failed! Check the error output above.
-        echo         Your backup is safely stored at: !BACKUP_DIR!
-        echo         Your .env file was NOT modified.
-        goto FAIL
-    )
-    echo [OK] Data migrated successfully! Backup saved at: !BACKUP_DIR!
-)
-
-:: ============================================================================
-:: 6. Update backend\.env to point to local MongoDB (with backup)
-:: ============================================================================
-echo.
 echo [6/6] Updating backend\.env to use local MongoDB...
 
-if not exist "%ENV_FILE%" (
-    echo [WARN] Could not find %ENV_FILE%.
-    echo        Set these values manually in your backend\.env:
-    echo        MONGODB_URI=%LOCAL_URI%
-    echo        DATABASE_NAME=%DB_NAME%
-) else (
-    if "%IS_LOCAL_URI%"=="0" if not exist "%ENV_FILE%.atlas.bak" (
-        copy /Y "%ENV_FILE%" "%ENV_FILE%.atlas.bak" >nul
-        echo [OK] Backed up original .env to: %ENV_FILE%.atlas.bak
-    )
-    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
-        "$p = '%ENV_FILE%'; " ^
-        "$content = Get-Content -LiteralPath $p; " ^
-        "$found = $false; " ^
-        "$new = $content | ForEach-Object { if ($_ -match '^MONGODB_URI=') { $found = $true; 'MONGODB_URI=%LOCAL_URI%' } else { $_ } }; " ^
-        "if (-not $found) { $new += 'MONGODB_URI=%LOCAL_URI%' }; " ^
-        "Set-Content -LiteralPath $p -Value $new -Encoding UTF8"
-    echo [OK] Updated MONGODB_URI=%LOCAL_URI% in %ENV_FILE%
-)
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$ErrorActionPreference = 'Stop'; " ^
+    "$envFile = $env:ENV_FILE; " ^
+    "$localUri = $env:LOCAL_URI; " ^
+    "$backupRoot = $env:BACKUP_ROOT; " ^
+    "$mongodump = $env:MONGODUMP; " ^
+    "$mongorestore = $env:MONGORESTORE; " ^
+    "$noPause = ($env:NO_PAUSE -eq '1'); " ^
+    "$atlasUri = ''; " ^
+    "$dbName = 'ct_task_manager'; " ^
+    "$isLocalUri = $false; " ^
+    "if (Test-Path -LiteralPath $envFile) { " ^
+    "  $lines = Get-Content -LiteralPath $envFile; " ^
+    "  $mUri = $lines | Where-Object { $_ -match '^\s*\uFEFF?MONGODB_URI=' } | Select-Object -First 1; " ^
+    "  if ($mUri) { $atlasUri = ($mUri -replace '^\s*\uFEFF?MONGODB_URI=','').Trim().Trim([char]34).Trim([char]39) }; " ^
+    "  $mDb = $lines | Where-Object { $_ -match '^\s*\uFEFF?DATABASE_NAME=' } | Select-Object -First 1; " ^
+    "  if ($mDb) { $dbName = ($mDb -replace '^\s*\uFEFF?DATABASE_NAME=','').Trim().Trim([char]34).Trim([char]39) }; " ^
+    "}; " ^
+    "if ($atlasUri -and ($atlasUri -match '127\.0\.0\.1|localhost')) { $isLocalUri = $true }; " ^
+    "if (-not $atlasUri) { " ^
+    "  Write-Host '[INFO] No MONGODB_URI found in backend\.env.'; " ^
+    "  if (-not $noPause) { $atlasUri = (Read-Host 'Paste your MongoDB Atlas URI (or leave blank to skip migration)').Trim() }; " ^
+    "} elseif ($isLocalUri) { " ^
+    "  Write-Host '[INFO] backend\.env already points to a local MongoDB URI.'; " ^
+    "  $atlasUri = ''; " ^
+    "  if (-not $noPause) { $atlasUri = (Read-Host 'Paste an Atlas URI to migrate now (or press Enter to skip migration)').Trim() }; " ^
+    "} else { " ^
+    "  Write-Host ('[OK] Found Atlas MONGODB_URI in: ' + $envFile); " ^
+    "}; " ^
+    "if (-not $atlasUri) { " ^
+    "  Write-Host '[SKIP] Skipping Atlas dump/restore because no Atlas URI was provided.'; " ^
+    "} else { " ^
+    "  $stamp = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'; " ^
+    "  $backupDir = Join-Path $backupRoot $stamp; " ^
+    "  New-Item -ItemType Directory -Path $backupDir -Force | Out-Null; " ^
+    "  Write-Host ('[INFO] Dumping Atlas database to: ' + $backupDir); " ^
+    "  & $mongodump ('--uri=' + $atlasUri) ('--out=' + $backupDir); " ^
+    "  if ($LASTEXITCODE -ne 0) { " ^
+    "    Write-Host '[ERROR] mongodump failed! Check Atlas URI, internet, and Atlas Network Access IP whitelist.'; " ^
+    "    Write-Host '        Your .env file was NOT modified.'; " ^
+    "    exit 1; " ^
+    "  }; " ^
+    "  $bsonCount = (Get-ChildItem -Path $backupDir -Recurse -Filter '*.bson' -ErrorAction SilentlyContinue | Measure-Object).Count; " ^
+    "  if ($bsonCount -eq 0) { " ^
+    "    Write-Host '[ERROR] mongodump produced no .bson files. Aborting before modifying .env.'; " ^
+    "    exit 1; " ^
+    "  }; " ^
+    "  Write-Host ('[INFO] Restoring ' + $bsonCount + ' collection(s) into local MongoDB (' + $localUri + ')...'); " ^
+    "  & $mongorestore ('--uri=' + $localUri) $backupDir; " ^
+    "  if ($LASTEXITCODE -ne 0) { " ^
+    "    Write-Host ('[ERROR] mongorestore failed! Backup safely stored at: ' + $backupDir); " ^
+    "    Write-Host '        Your .env file was NOT modified.'; " ^
+    "    exit 1; " ^
+    "  }; " ^
+    "  Write-Host ('[OK] Data migrated successfully! Backup saved at: ' + $backupDir); " ^
+    "}; " ^
+    "if (-not (Test-Path -LiteralPath $envFile)) { " ^
+    "  Write-Host ('[WARN] Could not find ' + $envFile); " ^
+    "  Write-Host ('       Set manually: MONGODB_URI=' + $localUri + ' and DATABASE_NAME=' + $dbName); " ^
+    "} else { " ^
+    "  $bakFile = $envFile + '.atlas.bak'; " ^
+    "  if ((-not $isLocalUri) -and (-not (Test-Path -LiteralPath $bakFile))) { " ^
+    "    Copy-Item -LiteralPath $envFile -Destination $bakFile -Force; " ^
+    "    Write-Host ('[OK] Backed up original .env to: ' + $bakFile); " ^
+    "  }; " ^
+    "  $content = Get-Content -LiteralPath $envFile; " ^
+    "  $found = $false; " ^
+    "  $updated = @(); " ^
+    "  foreach ($line in $content) { " ^
+    "    $clean = $line -replace '^\uFEFF',''; " ^
+    "    if ($clean -match '^\s*MONGODB_URI=') { $found = $true; $updated += ('MONGODB_URI=' + $localUri) } else { $updated += $clean }; " ^
+    "  }; " ^
+    "  if (-not $found) { $updated += ('MONGODB_URI=' + $localUri) }; " ^
+    "  $utf8NoBom = New-Object System.Text.UTF8Encoding($false); " ^
+    "  [System.IO.File]::WriteAllLines($envFile, $updated, $utf8NoBom); " ^
+    "  Write-Host ('[OK] Updated MONGODB_URI=' + $localUri + ' in ' + $envFile); " ^
+    "}"
+if errorlevel 1 goto FAIL
 
 echo.
 echo ============================================================================
@@ -275,6 +248,76 @@ echo   Next step:   Restart your backend (stop-all.bat then start-all.bat)
 echo ============================================================================
 echo.
 if "%NO_PAUSE%"=="0" pause
+exit /b 0
+
+:: ============================================================================
+:: Helper: Download ZIP via curl.exe (with TLS 1.2+ PowerShell fallback)
+::         and extract bin\* into %MONGO_BIN% using tar.exe (Expand-Archive fallback)
+:: ============================================================================
+:DOWNLOAD_AND_EXTRACT_BIN
+set "DL_URL=%~1"
+set "DL_NAME=%~2"
+set "DL_ZIP=%TEMP%\%DL_NAME%.zip"
+set "DL_EXT=%TEMP%\%DL_NAME%-extract"
+
+if exist "%DL_ZIP%" del /f /q "%DL_ZIP%" >nul 2>&1
+if exist "%DL_EXT%" rmdir /s /q "%DL_EXT%" >nul 2>&1
+
+where curl.exe >nul 2>&1
+if not errorlevel 1 (
+    echo [INFO] Downloading with curl.exe...
+    curl.exe -fSL --retry 3 --retry-delay 2 -o "%DL_ZIP%" "%DL_URL%"
+    if not errorlevel 1 goto EXTRACT_BIN
+    echo [WARN] curl.exe download failed. Falling back to PowerShell with TLS 1.2+...
+)
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$ErrorActionPreference = 'Stop'; " ^
+    "$ProgressPreference = 'SilentlyContinue'; " ^
+    "try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072 -bor 12288 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }; " ^
+    "Invoke-WebRequest -Uri $env:DL_URL -OutFile $env:DL_ZIP -UseBasicParsing"
+if errorlevel 1 (
+    if exist "%DL_ZIP%" del /f /q "%DL_ZIP%" >nul 2>&1
+    exit /b 1
+)
+
+:EXTRACT_BIN
+echo [INFO] Extracting %DL_NAME%.zip into %MONGO_BIN%...
+mkdir "%DL_EXT%" >nul 2>&1
+set "EXTRACT_OK=0"
+
+where tar.exe >nul 2>&1
+if not errorlevel 1 (
+    tar.exe -xf "%DL_ZIP%" -C "%DL_EXT%"
+    if not errorlevel 1 set "EXTRACT_OK=1"
+)
+
+if "%EXTRACT_OK%"=="0" (
+    echo [INFO] Falling back to PowerShell Expand-Archive...
+    powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+        "$ErrorActionPreference = 'Stop'; " ^
+        "$ProgressPreference = 'SilentlyContinue'; " ^
+        "Expand-Archive -LiteralPath $env:DL_ZIP -DestinationPath $env:DL_EXT -Force"
+    if errorlevel 1 (
+        del /f /q "%DL_ZIP%" >nul 2>&1
+        rmdir /s /q "%DL_EXT%" >nul 2>&1
+        exit /b 1
+    )
+)
+
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+    "$ErrorActionPreference = 'Stop'; " ^
+    "$binSrc = (Get-ChildItem -LiteralPath $env:DL_EXT -Recurse -Directory -Filter 'bin' | Select-Object -First 1).FullName; " ^
+    "if (-not $binSrc) { throw 'Could not find bin folder inside extracted archive' }; " ^
+    "Copy-Item -Path (Join-Path $binSrc '*') -Destination $env:MONGO_BIN -Force"
+if errorlevel 1 (
+    del /f /q "%DL_ZIP%" >nul 2>&1
+    rmdir /s /q "%DL_EXT%" >nul 2>&1
+    exit /b 1
+)
+
+del /f /q "%DL_ZIP%" >nul 2>&1
+rmdir /s /q "%DL_EXT%" >nul 2>&1
 exit /b 0
 
 :FAIL

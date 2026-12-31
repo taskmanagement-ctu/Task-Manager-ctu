@@ -36,7 +36,7 @@ if %errorlevel% equ 0 (
 echo [0/3] Starting Portable Local MongoDB (Port 27017)...
 if not exist "%USERPROFILE%\mongodb-local\data\db" mkdir "%USERPROFILE%\mongodb-local\data\db"
 if not exist "%USERPROFILE%\mongodb-local\logs" mkdir "%USERPROFILE%\mongodb-local\logs"
-powershell -NoProfile -ExecutionPolicy Bypass -Command "$wmi = [wmiclass]'Win32_Process'; $wmi.Create('\"%USERPROFILE%\mongodb-local\bin\mongod.exe\" --dbpath \"%USERPROFILE%\mongodb-local\data\db\" --logpath \"%USERPROFILE%\mongodb-local\logs\mongod.log\" --bind_ip 127.0.0.1 --port 27017', '%USERPROFILE%\mongodb-local', $null)" >nul 2>&1
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$q = [char]34; $homeDir = Join-Path $env:USERPROFILE 'mongodb-local'; $exe = Join-Path $homeDir 'bin\mongod.exe'; $db = Join-Path $homeDir 'data\db'; $log = Join-Path $homeDir 'logs\mongod.log'; $cmd = $q + $exe + $q + ' --dbpath ' + $q + $db + $q + ' --logpath ' + $q + $log + $q + ' --bind_ip 127.0.0.1 --port 27017'; $wmi = [wmiclass]'Win32_Process'; $wmi.Create($cmd, $homeDir, $null) | Out-Null" >nul 2>&1
 ping 127.0.0.1 -n 3 >nul
 :MONGO_DONE
 
