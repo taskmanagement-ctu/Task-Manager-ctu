@@ -26,6 +26,20 @@ echo [INFO] Building Frontend production bundle...
 cmd /c "npm --prefix "%ROOT_DIR%ct-task-manager\frontend" run build"
 :FRONTEND_OK
 
+REM 4.5. Check / Start Portable Local MongoDB (Port 27017) if installed
+if not exist "%USERPROFILE%\mongodb-local\bin\mongod.exe" goto MONGO_DONE
+powershell -NoProfile -Command "if ((Test-NetConnection -ComputerName 127.0.0.1 -Port 27017 -WarningAction SilentlyContinue).TcpTestSucceeded) { exit 0 } else { exit 1 }" >nul 2>&1
+if %errorlevel% equ 0 (
+    echo [0/3] Local MongoDB is already running on Port 27017.
+    goto MONGO_DONE
+)
+echo [0/3] Starting Portable Local MongoDB (Port 27017)...
+if not exist "%USERPROFILE%\mongodb-local\data\db" mkdir "%USERPROFILE%\mongodb-local\data\db"
+if not exist "%USERPROFILE%\mongodb-local\logs" mkdir "%USERPROFILE%\mongodb-local\logs"
+powershell -NoProfile -ExecutionPolicy Bypass -Command "$wmi = [wmiclass]'Win32_Process'; $wmi.Create('\"%USERPROFILE%\mongodb-local\bin\mongod.exe\" --dbpath \"%USERPROFILE%\mongodb-local\data\db\" --logpath \"%USERPROFILE%\mongodb-local\logs\mongod.log\" --bind_ip 127.0.0.1 --port 27017', '%USERPROFILE%\mongodb-local', $null)" >nul 2>&1
+ping 127.0.0.1 -n 3 >nul
+:MONGO_DONE
+
 REM 5. Check / Start Nginx Reverse Proxy (Port 80/443)
 echo [1/3] Ensuring Nginx Reverse Proxy is running...
 tasklist /fi "imagename eq nginx.exe" 2>nul | find /i "nginx.exe" >nul
