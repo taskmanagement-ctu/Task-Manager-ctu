@@ -2990,18 +2990,8 @@ export const reviewTask = async (req: Request, res: Response) => {
       }
     }
     
-    // Subtask check: If approving a parent task/subtask, check if all child subtasks are approved
-    if (decision === 'approved') {
-      const unapprovedSubtasks = await Task.countDocuments({
-        parentTaskId: task._id,
-        isSubtask: true,
-        status: { $ne: 'approved' }
-      });
-      if (unapprovedSubtasks > 0) {
-        return res.status(400).json({ success: false, message: 'All subtasks must be approved before completing this task.' });
-      }
-    }
-
+    // Parent task approvals are decoupled from child subtasks so a reviewer (e.g., Dean/Super Admin)
+    // can approve and rate the assignee's submission independently; internal subtasks can be reviewed separately.
     if (decision === 'approved') {
       let finalApproved = false;
 
