@@ -6,14 +6,6 @@ import { processMultipleFiles, CompressedFileResult, formatBytes, MAX_FILE_SIZE_
 import { areDepartmentsEqual } from '../utils/normalization';
 import ConfirmDeleteModal from './ConfirmDeleteModal';
 import { ListRowSkeletons } from './Skeleton';
-import {
-  IndividualRatingsPicker,
-  IndividualRatingsDisplay,
-  IndividualRatingsDraftMap,
-  getRateableMembers,
-  initIndividualRatingsMap,
-  toIndividualRatingsPayload,
-} from './IndividualRatingsPicker';
 import './TaskModal.css';
 
 // Auto-compress image files to ~500KB max
@@ -725,7 +717,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
   const [reviewRating, setReviewRating] = useState<number>(5);
   const [hoverRating, setHoverRating] = useState<number>(0);
   const [reviewFeedback, setReviewFeedback] = useState<string>('');
-  const [individualRatingDrafts, setIndividualRatingDrafts] = useState<IndividualRatingsDraftMap>({});
 
   // Inline Subtask Creation in Modal
   const [modalSubtaskTitle, setModalSubtaskTitle] = useState('');
@@ -1021,7 +1012,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
     setReviewRating(5);
     setHoverRating(0);
     setReviewFeedback('');
-    setIndividualRatingDrafts({});
     setIsSubmittingReview(false);
     setReviewFiles([]);
     setFileError('');
@@ -1429,34 +1419,15 @@ const TaskModal: React.FC<TaskModalProps> = ({
     }
   };
 
-  const parentRef =
-    task.isSubtask
-      ? (parentMainTask && String(parentMainTask._id) === String(task.parentTaskId?._id || task.parentTaskId)
-          ? parentMainTask
-          : (task.parentTaskId && typeof task.parentTaskId === 'object' ? task.parentTaskId : null))
-      : null;
-  const parentCreatorId = (parentRef?.createdBy?._id || parentRef?.createdBy?.id || (typeof parentRef?.createdBy === 'string' ? parentRef.createdBy : '')).toString();
-  const parentCreatorDept = parentRef?.creatorDepartment || (parentRef?.createdBy?.role === 'department_admin' ? parentRef?.createdBy?.department : null);
-  const isParentOwner = Boolean(
-    task.isSubtask &&
-    parentRef &&
-    (
-      (parentCreatorId && currentUserId && parentCreatorId === currentUserId) ||
-      (parentRef?.createdBy?.universityId && currentUser?.universityId && parentRef.createdBy.universityId === currentUser.universityId) ||
-      (currentUser?.role === 'department_admin' && currentUser?.department && parentCreatorDept && areDepartmentsEqual(currentUser.department, parentCreatorDept))
-    )
-  );
-
   const canRateOnApproval =
     currentUser.role === 'super_admin' ||
-    (currentUser.role === 'department_admin' && (isCreatorOwner || isDeptAdminForInternalTask || isParentOwner));
+    (currentUser.role === 'department_admin' && (isCreatorOwner || isDeptAdminForInternalTask));
 
   const reviewerIdStr = (task.currentReviewer?._id || task.currentReviewer?.id || (typeof task.currentReviewer === 'string' ? task.currentReviewer : '')).toString();
   const isAssignedReviewer = Boolean(!reviewerIdStr || reviewerIdStr === (currentUser.id || currentUser._id || '').toString());
   const isStageOneForward = Boolean(
     currentUser.role === 'department_admin' &&
     !isCreatorOwner &&
-    !isParentOwner &&
     ((isCreatorSuperAdmin && task.delegatedTo) || (isCrossDeptCreator && task.delegatedTo))
   );
 
@@ -1464,9 +1435,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
     task.status === 'submitted_for_review' && (
       currentUser.role === 'super_admin' ||
       (currentUser.role === 'department_admin' && (
-        isParentOwner
-          ? true
-          : isCrossDeptCreator
+        isCrossDeptCreator
           ? (task.delegatedTo && !isCreatorOwner && task.reviewStage === 'department_admin'
               ? (isAssignedReviewer || isSameDepartment)
               : isCreatorOwner)
@@ -1475,9 +1444,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
           : (task.reviewStage === 'department_admin' && (isAssignedReviewer || isCreatorOwner || isSameDepartment))
       ))
     );
-
-  const rateableMembers = getRateableMembers(task);
-  const useIndividualRatings = rateableMembers.length > 1;
 
   const handleUpdate = async () => {
     try {
@@ -1692,14 +1658,11 @@ const TaskModal: React.FC<TaskModalProps> = ({
         return;
       }
       await api.reviewTask(
-        task._id,
-        decision,
+        task._id, 
+        decision, 
         decision === 'rejected' ? rejectionReason : undefined,
-        decision === 'approved' && !useIndividualRatings && reviewRating ? reviewRating : undefined,
-        decision === 'approved' && !useIndividualRatings && reviewFeedback ? reviewFeedback : undefined,
-        decision === 'approved' && useIndividualRatings
-          ? toIndividualRatingsPayload(rateableMembers, individualRatingDrafts)
-          : undefined
+        decision === 'approved' && reviewRating ? reviewRating : undefined,
+        decision === 'approved' && reviewFeedback ? reviewFeedback : undefined
       );
       setIsRejecting(false);
       setIsApproving(false);
@@ -2497,12 +2460,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
             </div>
 
             {/* Performance Rating & Feedback Banner on Rated Task */}
-            {Array.isArray(task.individualRatings) && task.individualRatings.length > 0 ? (
-              <IndividualRatingsDisplay
-                ratings={task.individualRatings}
-                ratedByFallback={task.ratedBy}
-              />
-            ) : task.rating ? (
+            {task.rating && (
               <div style={{ margin: '1.25rem 0', padding: '1rem 1.25rem', backgroundColor: '#fefce8', border: '1px solid #fef08a', borderRadius: '8px' }}>
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '0.35rem', flexWrap: 'wrap', gap: '0.5rem' }}>
                   <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem' }}>
@@ -2535,7 +2493,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                   </span>
                 )}
               </div>
-            ) : null}
+            )}
 
             {/* Assignee Deliverables & Work Files (Compact Direct Upload <=2MB) & Inline Comments */}
             <div className="tm-deliverables-card">
@@ -3253,13 +3211,10 @@ const TaskModal: React.FC<TaskModalProps> = ({
                                 onClick={() => {
                                   setParentMainTask(task);
                                   setTask(st);
-                                  setIsApproving(false);
-                                  setIsRejecting(false);
-                                  setIndividualRatingDrafts({});
                                 }}
                                 style={{
                                   padding: '0.25rem 0.6rem',
-                                  backgroundColor: st.status === 'submitted_for_review' ? '#15803d' : '#021c3b',
+                                  backgroundColor: '#021c3b',
                                   color: '#ffffff',
                                   border: 'none',
                                   borderRadius: '6px',
@@ -3270,9 +3225,9 @@ const TaskModal: React.FC<TaskModalProps> = ({
                                   alignItems: 'center',
                                   gap: '0.3rem'
                                 }}
-                                title={st.status === 'submitted_for_review' ? 'Open subtask to review and rate' : 'View full details and manage this subtask'}
+                                title="View full details and manage this subtask"
                               >
-                                <ExternalLink size={12} /> {st.status === 'submitted_for_review' ? 'Review & Rate' : 'View Details'}
+                                <ExternalLink size={12} /> View Details
                               </button>
                               {canDeleteSubtask && (
                                 <button
@@ -3333,90 +3288,75 @@ const TaskModal: React.FC<TaskModalProps> = ({
             {isApproving && canRateOnApproval && (
               <div style={{ backgroundColor: '#f0fdf4', border: '1px solid #bbf7d0', padding: '1.25rem', borderRadius: '8px', margin: '1rem 0' }}>
                 <h4 style={{ margin: '0 0 0.25rem 0', color: '#166534', fontSize: '1rem', fontWeight: 700 }}>
-                  {useIndividualRatings
-                    ? `Approve ${task.isSubtask ? 'Subtask' : 'Task'} & Rate Members Individually`
-                    : `Approve ${task.isSubtask ? 'Subtask' : 'Task'} & Rate Performance`}
+                  Approve Task & Rate Performance
                 </h4>
                 <p style={{ margin: '0 0 1rem 0', fontSize: '0.85rem', color: '#15803d' }}>
-                  {useIndividualRatings
-                    ? 'Assign an individual star rating and optional feedback for each member. Each person’s profile and NAAC score will only reflect their own rating.'
-                    : 'Rate the quality of work for the completer. This rating will be added to their profile.'}
+                  Rate the quality of work for the completer. This rating will be added to their profile.
                 </p>
 
-                {useIndividualRatings ? (
-                  <IndividualRatingsPicker
-                    members={rateableMembers}
-                    values={individualRatingDrafts}
-                    onChange={setIndividualRatingDrafts}
-                    disabled={loading}
-                  />
-                ) : (
-                  <>
-                    {/* Interactive Star Rating */}
-                    <div style={{ marginBottom: '1rem' }}>
-                      <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#166534', letterSpacing: '0.05em', marginBottom: '0.4rem' }}>
-                        Star Rating (1 to 5 Stars)
-                      </label>
-                      <div 
-                        style={{ display: 'flex', gap: '0.2rem', alignItems: 'center' }}
-                        onMouseLeave={() => setHoverRating(0)}
-                      >
-                        {[1, 2, 3, 4, 5].map((star) => {
-                          const activeValue = hoverRating || reviewRating || 0;
-                          const isFilled = activeValue >= star;
-                          const isHoveredTarget = hoverRating === star;
-                          return (
-                            <button
-                              key={star}
-                              type="button"
-                              onClick={() => setReviewRating(star)}
-                              onMouseEnter={() => setHoverRating(star)}
-                              style={{
-                                background: 'transparent',
-                                border: 'none',
-                                cursor: 'pointer',
-                                padding: '0',
-                                width: '32px',
-                                height: '32px',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                color: isFilled ? '#eab308' : '#cbd5e1',
-                              }}
-                            >
-                              <Star 
-                                size={26} 
-                                fill={isFilled ? '#eab308' : 'none'} 
-                                style={{
-                                  pointerEvents: 'none',
-                                  transition: 'transform 0.12s ease, fill 0.12s ease, color 0.12s ease',
-                                  transform: isHoveredTarget ? 'scale(1.2)' : isFilled ? 'scale(1.05)' : 'scale(1)',
-                                }}
-                              />
-                            </button>
-                          );
-                        })}
-                        <span style={{ marginLeft: '0.5rem', fontWeight: 700, fontSize: '0.95rem', color: '#854d0e' }}>
-                          {hoverRating || reviewRating || 0} / 5 Stars
-                        </span>
-                      </div>
-                    </div>
+                {/* Interactive Star Rating */}
+                <div style={{ marginBottom: '1rem' }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#166534', letterSpacing: '0.05em', marginBottom: '0.4rem' }}>
+                    Star Rating (1 to 5 Stars)
+                  </label>
+                  <div 
+                    style={{ display: 'flex', gap: '0.2rem', alignItems: 'center' }}
+                    onMouseLeave={() => setHoverRating(0)}
+                  >
+                    {[1, 2, 3, 4, 5].map((star) => {
+                      const activeValue = hoverRating || reviewRating || 0;
+                      const isFilled = activeValue >= star;
+                      const isHoveredTarget = hoverRating === star;
+                      return (
+                        <button
+                          key={star}
+                          type="button"
+                          onClick={() => setReviewRating(star)}
+                          onMouseEnter={() => setHoverRating(star)}
+                          style={{
+                            background: 'transparent',
+                            border: 'none',
+                            cursor: 'pointer',
+                            padding: '0',
+                            width: '32px',
+                            height: '32px',
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: isFilled ? '#eab308' : '#cbd5e1',
+                          }}
+                        >
+                          <Star 
+                            size={26} 
+                            fill={isFilled ? '#eab308' : 'none'} 
+                            style={{
+                              pointerEvents: 'none',
+                              transition: 'transform 0.12s ease, fill 0.12s ease, color 0.12s ease',
+                              transform: isHoveredTarget ? 'scale(1.2)' : isFilled ? 'scale(1.05)' : 'scale(1)',
+                            }}
+                          />
+                        </button>
+                      );
+                    })}
+                    <span style={{ marginLeft: '0.5rem', fontWeight: 700, fontSize: '0.95rem', color: '#854d0e' }}>
+                      {hoverRating || reviewRating || 0} / 5 Stars
+                    </span>
+                  </div>
+                </div>
 
-                    {/* Feedback comment */}
-                    <div style={{ marginBottom: '1rem' }}>
-                      <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#166534', letterSpacing: '0.05em', marginBottom: '0.4rem' }}>
-                        Feedback & Commendations (Optional)
-                      </label>
-                      <textarea 
-                        className="form-control" 
-                        placeholder="e.g. Excellent work, delivered ahead of schedule with high quality..." 
-                        value={reviewFeedback} 
-                        onChange={e => setReviewFeedback(e.target.value)}
-                        style={{ width: '100%', minHeight: '75px', padding: '0.75rem', borderRadius: '6px', border: '1px solid #86efac', boxSizing: 'border-box', fontFamily: 'inherit', fontSize: '0.9rem' }}
-                      />
-                    </div>
-                  </>
-                )}
+                {/* Feedback comment */}
+                <div style={{ marginBottom: '1rem' }}>
+                  <label style={{ display: 'block', fontSize: '0.75rem', fontWeight: 700, textTransform: 'uppercase', color: '#166534', letterSpacing: '0.05em', marginBottom: '0.4rem' }}>
+                    Feedback & Commendations (Optional)
+                  </label>
+                  <textarea 
+                    className="form-control" 
+                    placeholder="e.g. Excellent work, delivered ahead of schedule with high quality..." 
+                    value={reviewFeedback} 
+                    onChange={e => setReviewFeedback(e.target.value)}
+                    style={{ width: '100%', minHeight: '75px', padding: '0.75rem', borderRadius: '6px', border: '1px solid #86efac', boxSizing: 'border-box', fontFamily: 'inherit', fontSize: '0.9rem' }}
+                  />
+                </div>
 
                 <div style={{ display: 'flex', gap: '0.5rem', justifyContent: 'flex-end' }}>
                   <button 
@@ -3425,7 +3365,7 @@ const TaskModal: React.FC<TaskModalProps> = ({
                     onClick={() => handleReviewAction('approved')} 
                     disabled={loading}
                   >
-                    {task.isSubtask ? 'Confirm & Approve Subtask' : 'Confirm & Approve Task'}
+                    Confirm & Approve Task
                   </button>
                   <button 
                     className="btn btn-secondary" 
@@ -3477,9 +3417,6 @@ const TaskModal: React.FC<TaskModalProps> = ({
                       style={{ backgroundColor: '#10b981', color: 'white', fontWeight: 600, padding: '0.6rem 1.25rem' }} 
                       onClick={() => {
                         if (canRateOnApproval) {
-                          if (useIndividualRatings) {
-                            setIndividualRatingDrafts(initIndividualRatingsMap(rateableMembers, 5));
-                          }
                           setIsApproving(true);
                         } else {
                           handleReviewAction('approved');

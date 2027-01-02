@@ -33,7 +33,6 @@ import {
   resolveCanonicalDepartmentName,
   transferDepartmentAdminOwnership,
 } from '../services/departmentAdminHandoff';
-import { getUserRatingFromTask } from '../utils/taskRatings';
 
 const escapeRegexStr = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -924,14 +923,12 @@ export const getUserProfile = async (req: Request, res: Response) => {
     const completedTasks = await Task.find({
       $or: [
         { ratedUser: user._id },
-        { 'individualRatings.user': user._id },
         { assignedTo: user._id, status: 'approved' },
         { delegatedTo: user._id, status: 'approved' },
         { coAssignees: user._id, status: 'approved' }
       ]
     })
     .populate('ratedBy', 'name role universityId')
-    .populate('individualRatings.ratedBy', 'name role universityId')
     .sort({ ratedAt: -1, completedAt: -1, updatedAt: -1 });
 
     // Deduplicate tasks by _id
@@ -958,34 +955,31 @@ export const getUserProfile = async (req: Request, res: Response) => {
       }
     });
 
-    // Rating calculations (individual per-member rating when present, else legacy attribution)
-    const userIdStr = user._id.toString();
-    const ratedEntries = allUserTasks
-      .map(t => ({ task: t, extracted: getUserRatingFromTask(t, userIdStr) }))
-      .filter((item): item is { task: any; extracted: NonNullable<ReturnType<typeof getUserRatingFromTask>> } => item.extracted !== null);
-    const totalRatings = ratedEntries.length;
-    const ratingSum = ratedEntries.reduce((acc, item) => acc + item.extracted.rating, 0);
+    // Rating calculations
+    const ratedTasks = allUserTasks.filter(t => t.rating && typeof t.rating === 'number' && t.rating > 0);
+    const totalRatings = ratedTasks.length;
+    const ratingSum = ratedTasks.reduce((acc, t) => acc + (t.rating || 0), 0);
     const averageRating = totalRatings > 0 ? Number((ratingSum / totalRatings).toFixed(1)) : 0;
 
     const ratingDistribution = { 5: 0, 4: 0, 3: 0, 2: 0, 1: 0 };
-    ratedEntries.forEach(({ extracted }) => {
-      const r = Math.min(5, Math.max(1, Math.round(extracted.rating)));
+    ratedTasks.forEach(t => {
+      const r = Math.min(5, Math.max(1, Math.round(t.rating)));
       if (ratingDistribution[r as keyof typeof ratingDistribution] !== undefined) {
         ratingDistribution[r as keyof typeof ratingDistribution]++;
       }
     });
 
-    const reviews = ratedEntries.map(({ task: t, extracted }) => ({
+    const reviews = ratedTasks.map(t => ({
       taskId: t._id,
       customTaskId: t.taskId,
       title: t.title,
-      rating: extracted.rating,
-      feedback: extracted.feedback || '',
-      ratedAt: extracted.ratedAt || t.completedAt || t.updatedAt,
-      ratedBy: extracted.ratedBy ? {
-        name: (extracted.ratedBy as any).name,
-        role: (extracted.ratedBy as any).role,
-        universityId: (extracted.ratedBy as any).universityId
+      rating: t.rating,
+      feedback: t.feedback || '',
+      ratedAt: t.ratedAt || t.completedAt || t.updatedAt,
+      ratedBy: t.ratedBy ? {
+        name: (t.ratedBy as any).name,
+        role: (t.ratedBy as any).role,
+        universityId: (t.ratedBy as any).universityId
       } : null
     }));
 
@@ -1002,11 +996,9 @@ export const getUserProfile = async (req: Request, res: Response) => {
           $or: [
             { assignedTo: { $in: allActiveUserIds } },
             { delegatedTo: { $in: allActiveUserIds } },
-            { coAssignees: { $in: allActiveUserIds } },
-            { ratedUser: { $in: allActiveUserIds } },
-            { 'individualRatings.user': { $in: allActiveUserIds } }
+            { ratedUser: { $in: allActiveUserIds } }
           ]
-        }).select('assignedTo delegatedTo coAssignees ratedUser status rating completedAt deadline individualRatings');
+        }).select('assignedTo delegatedTo ratedUser status rating completedAt deadline');
 
         // Group ratings by department for rank calculation
         const allDeptScores: { [dept: string]: { sum: number, count: number, completed: number } } = {};
@@ -1024,22 +1016,15 @@ export const getUserProfile = async (req: Request, res: Response) => {
         let curDeptCompleted = 0;
 
         deptMembers.forEach((member: any) => {
-          const mid = member._id.toString();
           const mTasks = deptTasks.filter(t => {
-            const hasIndivEntry = Array.isArray(t.individualRatings) && t.individualRatings.some(
-              (ir: any) => (ir?.user?._id || ir?.user)?.toString() === mid
-            );
-            if (hasIndivEntry) return true;
             const completerId = t.ratedUser ? t.ratedUser.toString() : (t.delegatedTo ? t.delegatedTo.toString() : (t.assignedTo ? t.assignedTo.toString() : null));
-            return completerId === mid;
+            return completerId === member._id.toString();
           });
 
           const mCompleted = mTasks.filter(t => t.status === 'approved' || t.completedAt).length;
-          const mRatings = mTasks
-            .map(t => getUserRatingFromTask(t, mid))
-            .filter((r): r is NonNullable<typeof r> => r !== null);
-          const mRatingSum = mRatings.reduce((acc, r) => acc + r.rating, 0);
-          const mRatingCount = mRatings.length;
+          const mRated = mTasks.filter(t => t.rating && typeof t.rating === 'number' && t.rating > 0);
+          const mRatingSum = mRated.reduce((acc, t) => acc + (t.rating || 0), 0);
+          const mRatingCount = mRated.length;
           const mAvg = mRatingCount > 0 ? Number((mRatingSum / mRatingCount).toFixed(1)) : 0;
 
           let onTime = 0;
@@ -1091,20 +1076,13 @@ export const getUserProfile = async (req: Request, res: Response) => {
         // Compute scores for all departments to get current department rank
         allDeptUsers.forEach((u: any) => {
           if (u.role === 'super_admin' || !u.department) return;
-          const uid = u._id.toString();
           const uTasks = deptTasks.filter(t => {
-            const hasIndivEntry = Array.isArray(t.individualRatings) && t.individualRatings.some(
-              (ir: any) => (ir?.user?._id || ir?.user)?.toString() === uid
-            );
-            if (hasIndivEntry) return true;
             const completerId = t.ratedUser ? t.ratedUser.toString() : (t.delegatedTo ? t.delegatedTo.toString() : (t.assignedTo ? t.assignedTo.toString() : null));
-            return completerId === uid;
+            return completerId === u._id.toString();
           });
-          const uRatings = uTasks
-            .map(t => getUserRatingFromTask(t, uid))
-            .filter((r): r is NonNullable<typeof r> => r !== null);
-          const uSum = uRatings.reduce((acc, r) => acc + r.rating, 0);
-          const uCount = uRatings.length;
+          const uRated = uTasks.filter(t => t.rating && typeof t.rating === 'number' && t.rating > 0);
+          const uSum = uRated.reduce((acc, t) => acc + (t.rating || 0), 0);
+          const uCount = uRated.length;
           const uComp = uTasks.filter(t => t.status === 'approved' || t.completedAt).length;
 
           if (allDeptScores[u.department]) {

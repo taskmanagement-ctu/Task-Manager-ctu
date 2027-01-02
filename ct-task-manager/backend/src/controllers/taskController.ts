@@ -23,7 +23,6 @@ import {
   MAX_UPLOAD_FILE_SIZE_BYTES,
   MAX_UPLOAD_FILE_SIZE_MB,
 } from '../middleware/upload';
-import { getUserRatingFromTask } from '../utils/taskRatings';
 
 const escapeRegexStr = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
@@ -141,21 +140,6 @@ const isCurrentDeptAdminForCreatorDept = (user: any, task: any, creatorDept?: st
   if (!user || user.role !== 'department_admin' || !user.department) return false;
   const resolvedCreatorDept = creatorDept ?? task?.creatorDepartment ?? null;
   return Boolean(resolvedCreatorDept && areDepartmentsEqual(user.department, resolvedCreatorDept));
-};
-
-const isParentTaskCreatorOwner = async (user: any, task: any): Promise<boolean> => {
-  if (!user || !task?.isSubtask || !task?.parentTaskId) return false;
-  const parentId = (task.parentTaskId as any)?._id || task.parentTaskId;
-  if (!parentId || !mongoose.Types.ObjectId.isValid(parentId.toString())) return false;
-  const parentTask = await Task.findById(parentId)
-    .select('createdBy creatorDepartment department currentReviewer')
-    .lean();
-  if (!parentTask) return false;
-  if (parentTask.createdBy && parentTask.createdBy.toString() === user._id.toString()) {
-    return true;
-  }
-  const parentCtx = await getTaskCreatorContext(parentTask);
-  return isCurrentDeptAdminForCreatorDept(user, parentTask, parentCtx.creatorDept);
 };
 
 const isCurrentDeptAdminForInternalTask = async (user: any, task: any): Promise<boolean> => {
@@ -674,11 +658,9 @@ const populateTaskQuery = (taskQuery: any) =>
     .populate('reviewRequestedBy', 'name role department universityId email')
     .populate('ratedBy', 'name role universityId')
     .populate('ratedUser', 'name role department universityId')
-    .populate('individualRatings.user', 'name role department universityId email')
-    .populate('individualRatings.ratedBy', 'name role universityId')
     .populate('pausedBy', 'name role universityId')
     .populate('handedOverFrom', 'name role universityId department')
-    .populate('parentTaskId', 'taskId title createdBy creatorDepartment department')
+    .populate('parentTaskId', 'taskId title')
     .populate('extensionRequest.requestedBy', 'name role department universityId email')
     .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
     .populate('extensionRequest.decidedBy', 'name role department universityId email');
@@ -702,11 +684,6 @@ const assembleSubtasksForTasks = async (tasks: any[]) => {
     .populate('assignedTo', 'name role department universityId email')
     .populate('delegatedTo', 'name role department universityId email')
     .populate('coAssignees', 'name role department universityId email')
-    .populate('ratedBy', 'name role universityId')
-    .populate('ratedUser', 'name role department universityId')
-    .populate('individualRatings.user', 'name role department universityId email')
-    .populate('individualRatings.ratedBy', 'name role universityId')
-    .populate('parentTaskId', 'taskId title createdBy creatorDepartment department')
     .sort({ createdAt: 1 });
 
   const subtaskMap: { [key: string]: any[] } = {};
@@ -1795,11 +1772,9 @@ export const getTaskById = async (req: Request, res: Response) => {
       .populate('reviewRequestedBy', 'name role department universityId email')
       .populate('ratedBy', 'name role universityId')
       .populate('ratedUser', 'name role department universityId')
-      .populate('individualRatings.user', 'name role department universityId email')
-      .populate('individualRatings.ratedBy', 'name role universityId')
       .populate('pausedBy', 'name role universityId')
       .populate('handedOverFrom', 'name role universityId department')
-      .populate('parentTaskId', 'taskId title createdBy creatorDepartment department')
+      .populate('parentTaskId', 'taskId title')
       .populate('extensionRequest.requestedBy', 'name role department universityId email')
       .populate('extensionRequest.deptAdminActionBy', 'name role department universityId email')
       .populate('extensionRequest.decidedBy', 'name role department universityId email')
@@ -1890,11 +1865,6 @@ export const getTaskById = async (req: Request, res: Response) => {
           }
         }
       }
-      if (!allowed && task.isSubtask && task.parentTaskId) {
-        if (await isParentTaskCreatorOwner(user, task)) {
-          allowed = true;
-        }
-      }
     }
 
     if (!allowed) {
@@ -1906,11 +1876,6 @@ export const getTaskById = async (req: Request, res: Response) => {
       .populate('assignedTo', 'name role department universityId email')
       .populate('delegatedTo', 'name role department universityId email')
       .populate('coAssignees', 'name role department universityId email')
-      .populate('ratedBy', 'name role universityId')
-      .populate('ratedUser', 'name role department universityId')
-      .populate('individualRatings.user', 'name role department universityId email')
-      .populate('individualRatings.ratedBy', 'name role universityId')
-      .populate('parentTaskId', 'taskId title createdBy creatorDepartment department')
       .sort({ createdAt: 1 });
 
     const taskObj: any = task.toObject ? task.toObject() : task;
@@ -2126,11 +2091,9 @@ export const assignTask = async (req: Request, res: Response) => {
         .populate('reviewRequestedBy', 'name role department universityId email')
         .populate('ratedBy', 'name role universityId')
         .populate('ratedUser', 'name role department universityId')
-        .populate('individualRatings.user', 'name role department universityId email')
-        .populate('individualRatings.ratedBy', 'name role universityId')
         .populate('pausedBy', 'name role universityId')
         .populate('handedOverFrom', 'name role universityId department')
-        .populate('parentTaskId', 'taskId title createdBy creatorDepartment department');
+        .populate('parentTaskId', 'taskId title');
 
     // Collect previous effective members (for replacement notifications / emails)
     const prevAllMemberIds = getCurrentMemberIds();
@@ -2972,7 +2935,7 @@ export const withdrawReview = async (req: Request, res: Response) => {
 // PATCH /api/tasks/:id/review
 export const reviewTask = async (req: Request, res: Response) => {
   try {
-    const { decision, reason, rating, feedback, individualRatings } = req.body;
+    const { decision, reason, rating, feedback } = req.body;
     const user = req.user;
 
     if (!['approved', 'rejected'].includes(decision)) {
@@ -2994,7 +2957,6 @@ export const reviewTask = async (req: Request, res: Response) => {
     const isTaskCreator = task.createdBy.toString() === user._id.toString();
     const isCreatorDeptAdmin = isCurrentDeptAdminForCreatorDept(user, task, creatorDept);
     const isCreatorOwner = isTaskCreator || isCreatorDeptAdmin;
-    const isParentOwner = await isParentTaskCreatorOwner(user, task);
     const isAssignedReviewer = Boolean(task.currentReviewer && task.currentReviewer.toString() === user._id.toString());
     const isSameDeptAdmin = Boolean(
       user.role === 'department_admin' &&
@@ -3006,9 +2968,7 @@ export const reviewTask = async (req: Request, res: Response) => {
 
     // Authorization
     if (user.role !== 'super_admin') {
-      if (isParentOwner) {
-        // Parent task creator / creating department admin can review and approve subtasks under their task
-      } else if (isCrossDeptCreator) {
+      if (isCrossDeptCreator) {
         const isStageOneDelegatedReview = Boolean(task.delegatedTo && !isCreatorOwner && task.reviewStage === 'department_admin');
         if (isStageOneDelegatedReview) {
           if (!isAssignedReviewer && !isSameDeptAdmin) {
@@ -3042,8 +3002,6 @@ export const reviewTask = async (req: Request, res: Response) => {
       }
     }
 
-    const savedIndividualRatingMap = new Map<string, number>();
-
     if (decision === 'approved') {
       let finalApproved = false;
 
@@ -3057,7 +3015,7 @@ export const reviewTask = async (req: Request, res: Response) => {
         finalApproved = true;
       }
       // 2. Delegated cross-dept task reviewed by target Dept Admin -> forward to creating department's current admin
-      else if (isCrossDeptCreator && task.delegatedTo && !isCreatorOwner && !isParentOwner) {
+      else if (isCrossDeptCreator && task.delegatedTo && !isCreatorOwner) {
         task.reviewStage = 'department_admin';
         task.status = 'submitted_for_review';
         task.currentReviewer = await resolveCreatorDeptAdminReviewerId(creatorDept, task.createdBy);
@@ -3073,8 +3031,8 @@ export const reviewTask = async (req: Request, res: Response) => {
         task.rejectionReason = null;
         finalApproved = true;
       }
-      // 4. Subtasks approved by their creator or the parent task's creator / creating dept admin
-      else if (task.isSubtask && (isTaskCreator || isParentOwner)) {
+      // 4. Subtasks approved by their creator
+      else if (task.isSubtask && isTaskCreator) {
         task.status = 'approved';
         task.completedAt = new Date();
         task.reviewStage = 'none';
@@ -3110,97 +3068,17 @@ export const reviewTask = async (req: Request, res: Response) => {
       }
 
       if (finalApproved) {
-        // Build set of eligible performer IDs on this task/subtask
-        const eligiblePerformerIds = new Set<string>();
-        if (task.assignedTo) eligiblePerformerIds.add(task.assignedTo.toString());
-        if (task.delegatedTo) eligiblePerformerIds.add(task.delegatedTo.toString());
-        if (task.reviewRequestedBy) eligiblePerformerIds.add(task.reviewRequestedBy.toString());
-        if (Array.isArray(task.coAssignees)) {
-          task.coAssignees.forEach((ca: any) => {
-            const caId = (ca?._id || ca)?.toString();
-            if (caId) eligiblePerformerIds.add(caId);
-          });
-        }
-
         // Rating & Completer attribution:
         const completerId = task.delegatedTo || task.reviewRequestedBy || task.assignedTo;
         if (completerId) {
           task.ratedUser = completerId as mongoose.Types.ObjectId;
         }
-
-        const nowRatedAt = new Date();
-
-        if (Array.isArray(individualRatings)) {
-          // Validate & deduplicate per-member ratings (rating === 0 / null / undefined skips member)
-          const deduped = new Map<
-            string,
-            {
-              user: mongoose.Types.ObjectId;
-              rating: number;
-              feedback: string | null;
-              ratedBy: mongoose.Types.ObjectId;
-              ratedAt: Date;
-            }
-          >();
-
-          for (const entry of individualRatings) {
-            const targetId = String(entry?.userId || entry?.user || '').trim();
-            if (!targetId || !mongoose.Types.ObjectId.isValid(targetId)) continue;
-            if (!eligiblePerformerIds.has(targetId)) {
-              return res.status(400).json({
-                success: false,
-                message: 'Individual rating target must be an assignee of this task.',
-              });
-            }
-            const rawScore = Number(entry?.rating);
-            if (!Number.isFinite(rawScore) || rawScore <= 0) {
-              // Explicitly skipped / unrated member
-              deduped.delete(targetId);
-              continue;
-            }
-            if (rawScore < 1 || rawScore > 5) {
-              return res.status(400).json({
-                success: false,
-                message: 'Individual ratings must be between 1 and 5 stars.',
-              });
-            }
-            deduped.set(targetId, {
-              user: new mongoose.Types.ObjectId(targetId),
-              rating: Math.round(rawScore),
-              feedback: entry?.feedback ? String(entry.feedback).trim() : null,
-              ratedBy: user._id,
-              ratedAt: nowRatedAt,
-            });
-          }
-
-          const entries = Array.from(deduped.values());
-          task.individualRatings = entries;
-          entries.forEach((e) => savedIndividualRatingMap.set(e.user.toString(), e.rating));
-
-          if (entries.length === 1) {
-            task.rating = entries[0].rating;
-            task.feedback = entries[0].feedback;
-            task.ratedUser = entries[0].user;
-            task.ratedBy = user._id;
-            task.ratedAt = nowRatedAt;
-          } else if (entries.length > 1) {
-            const avg = entries.reduce((acc, e) => acc + e.rating, 0) / entries.length;
-            task.rating = Math.min(5, Math.max(1, Math.round(avg)));
-            task.feedback = feedback ? String(feedback).trim() : null;
-            task.ratedBy = user._id;
-            task.ratedAt = nowRatedAt;
-          } else {
-            task.rating = null;
-            task.feedback = null;
-            task.ratedBy = null;
-            task.ratedAt = null;
-          }
-        } else if (rating && typeof rating === 'number' && rating >= 1 && rating <= 5) {
-          // Legacy single-rating flow
-          task.rating = Math.round(rating);
+        // Super Admin OR Department Admin (when approving their task) can give rating & feedback
+        if (rating && typeof rating === 'number' && rating >= 1 && rating <= 5) {
+          task.rating = rating;
           task.feedback = feedback ? String(feedback).trim() : null;
           task.ratedBy = user._id;
-          task.ratedAt = nowRatedAt;
+          task.ratedAt = new Date();
         }
       }
     } else if (decision === 'rejected') {
@@ -3223,17 +3101,14 @@ export const reviewTask = async (req: Request, res: Response) => {
     }
     performerTargets.delete(user._id.toString());
 
-    const usedIndividualRatings = Array.isArray(individualRatings);
-
     if (decision === 'approved') {
-      // Notify all performers (with their own rating if individual ratings were provided)
+      // Notify all performers
       for (const targetId of performerTargets) {
-        const personalScore = usedIndividualRatings ? savedIndividualRatingMap.get(targetId) : rating;
         createNotification(
           targetId,
           'task_approved',
           'Task Approved',
-          `Task #${task.taskId || ''} "${task.title}" has been approved${personalScore ? ` with a ${personalScore}-star rating` : ''}.`,
+          `Task #${task.taskId || ''} "${task.title}" has been approved${rating ? ` with a ${rating}-star rating` : ''}.`,
           task._id,
           user._id
         );
@@ -3249,21 +3124,8 @@ export const reviewTask = async (req: Request, res: Response) => {
           user._id
         );
       }
-      // Notify about rating(s) given
-      if (usedIndividualRatings && savedIndividualRatingMap.size > 0) {
-        for (const [targetId, score] of savedIndividualRatingMap.entries()) {
-          if (targetId !== user._id.toString()) {
-            createNotification(
-              targetId,
-              'task_rated',
-              'Task Rated',
-              `You received a ${score}-star rating on Task #${task.taskId || ''} "${task.title}".`,
-              task._id,
-              user._id
-            );
-          }
-        }
-      } else if (!usedIndividualRatings && rating && task.ratedUser && task.ratedUser.toString() !== user._id.toString()) {
+      // Notify about rating if given
+      if (rating && task.ratedUser && task.ratedUser.toString() !== user._id.toString()) {
         createNotification(
           task.ratedUser,
           'task_rated',
@@ -3286,19 +3148,7 @@ export const reviewTask = async (req: Request, res: Response) => {
       }
     }
 
-    const populatedTask = await Task.findById(task._id)
-      .populate('createdBy', 'name role universityId email department')
-      .populate('assignedTo', 'name role department universityId email')
-      .populate('delegatedTo', 'name role department universityId email')
-      .populate('coAssignees', 'name role department universityId email')
-      .populate('reviewRequestedBy', 'name role department universityId email')
-      .populate('ratedBy', 'name role universityId')
-      .populate('ratedUser', 'name role department universityId')
-      .populate('individualRatings.user', 'name role department universityId email')
-      .populate('individualRatings.ratedBy', 'name role universityId')
-      .populate('parentTaskId', 'taskId title createdBy creatorDepartment department');
-
-    return res.status(200).json({ success: true, data: { task: populatedTask || task } });
+    return res.status(200).json({ success: true, data: { task } });
   } catch (error) {
     console.error('Error reviewing task:', error);
     return res.status(500).json({ success: false, message: 'Server Error' });
@@ -3650,54 +3500,30 @@ export const getSubtasks = async (req: Request, res: Response) => {
         { coAssignees: user._id }
       ];
     } else if (user.role === 'department_admin') {
-      // Allow the parent task's creator, creating department's current admin, or current reviewer
-      // to see ALL subtasks under that parent task (prevents "Subtasks (0)" on cross-dept tasks like #00603)
-      let canSeeAllSubtasks = false;
-      if (mongoose.Types.ObjectId.isValid(parentTaskId)) {
-        const parentTask = await Task.findById(parentTaskId)
-          .select('createdBy creatorDepartment department currentReviewer')
-          .lean();
-        if (parentTask) {
-          const parentCtx = await getTaskCreatorContext(parentTask);
-          canSeeAllSubtasks = Boolean(
-            (parentTask.createdBy && parentTask.createdBy.toString() === user._id.toString()) ||
-              (parentTask.currentReviewer && parentTask.currentReviewer.toString() === user._id.toString()) ||
-              isCurrentDeptAdminForCreatorDept(user, parentTask, parentCtx.creatorDept)
-          );
-        }
-      }
-
-      if (!canSeeAllSubtasks) {
-        const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
-        const myStaffIds = myStaffAssignments.map(a => a.staffId);
-        const deptFilterCond = await getDepartmentFilterCondition(user.department);
-        
-        query.$or = [
-          { createdBy: user._id },
-          { assignedTo: user._id },
-          { delegatedTo: user._id },
-          { coAssignees: user._id },
-          { assignedTo: { $in: myStaffIds } },
-          { delegatedTo: { $in: myStaffIds } },
-          { coAssignees: { $in: myStaffIds } },
-          { currentReviewer: user._id },
-          ...(deptFilterCond ? deptFilterCond.$or : [])
-        ];
-      }
+      const myStaffAssignments = await StaffAssignment.find({ adminId: user._id, isActive: true });
+      const myStaffIds = myStaffAssignments.map(a => a.staffId);
+      const deptFilterCond = await getDepartmentFilterCondition(user.department);
+      
+      query.$or = [
+        { createdBy: user._id },
+        { assignedTo: user._id },
+        { delegatedTo: user._id },
+        { coAssignees: user._id },
+        { assignedTo: { $in: myStaffIds } },
+        { delegatedTo: { $in: myStaffIds } },
+        { coAssignees: { $in: myStaffIds } },
+        { currentReviewer: user._id },
+        ...(deptFilterCond ? deptFilterCond.$or : [])
+      ];
     }
     // Super Admin sees all
 
     const subtasks = await Task.find(query)
-      .populate('createdBy', 'name role universityId department')
+      .populate('createdBy', 'name role universityId')
       .populate('assignedTo', 'name role department universityId')
       .populate('delegatedTo', 'name role department universityId')
       .populate('coAssignees', 'name role department universityId email')
-      .populate('reviewRequestedBy', 'name role department universityId email')
-      .populate('ratedBy', 'name role universityId')
-      .populate('ratedUser', 'name role department universityId')
-      .populate('individualRatings.user', 'name role department universityId email')
-      .populate('individualRatings.ratedBy', 'name role universityId')
-      .populate('parentTaskId', 'taskId title createdBy creatorDepartment department')
+      .populate('parentTaskId', 'taskId title')
       .sort({ createdAt: -1 });
 
     return res.status(200).json({ success: true, data: { subtasks } });
@@ -3831,14 +3657,11 @@ export const getNaacReport = async (req: Request, res: Response) => {
       $or: [
         { assignedTo: { $in: allUserIdsToFetchTasks } },
         { delegatedTo: { $in: allUserIdsToFetchTasks } },
-        { coAssignees: { $in: allUserIdsToFetchTasks } },
-        { ratedUser: { $in: allUserIdsToFetchTasks } },
-        { 'individualRatings.user': { $in: allUserIdsToFetchTasks } }
+        { ratedUser: { $in: allUserIdsToFetchTasks } }
       ]
     })
-    .select('assignedTo delegatedTo coAssignees ratedUser status rating feedback completedAt deadline ratedBy individualRatings')
-    .populate('ratedBy', 'role name')
-    .populate('individualRatings.ratedBy', 'role name');
+    .select('assignedTo delegatedTo ratedUser status rating feedback completedAt deadline ratedBy')
+    .populate('ratedBy', 'role name');
 
     // 3. Process data and counts
     Object.values(deptMap).forEach((deptObj: any) => {
@@ -3846,14 +3669,9 @@ export const getNaacReport = async (req: Request, res: Response) => {
       let deptSuperAdminRatingsCount = 0;
 
       deptObj.users.forEach((userObj: any) => {
-        const uid = userObj._id.toString();
         const userTasks = tasks.filter(t => {
-          const hasIndivEntry = Array.isArray(t.individualRatings) && t.individualRatings.some(
-            (ir: any) => (ir?.user?._id || ir?.user)?.toString() === uid
-          );
-          if (hasIndivEntry) return true;
           const completerId = t.ratedUser ? t.ratedUser.toString() : (t.delegatedTo ? t.delegatedTo.toString() : (t.assignedTo ? t.assignedTo.toString() : null));
-          return completerId === uid;
+          return completerId === userObj._id.toString();
         });
 
         userObj.tasksGiven = userTasks.length;
@@ -3861,12 +3679,10 @@ export const getNaacReport = async (req: Request, res: Response) => {
         userObj.tasksPending = userTasks.filter(t => t.status === 'pending' || t.status === 'in_progress' || t.status === 'rejected' || t.status === 'completed').length;
         userObj.tasksInReview = userTasks.filter(t => t.status === 'submitted_for_review').length;
 
-        // User Personal Rating calculation (uses individual rating when present)
-        const userExtractedRatings = userTasks
-          .map(t => getUserRatingFromTask(t, uid))
-          .filter((r): r is NonNullable<typeof r> => r !== null);
-        userObj.totalRatings = userExtractedRatings.length;
-        const userRatingSum = userExtractedRatings.reduce((acc, r) => acc + r.rating, 0);
+        // User Personal Rating calculation (includes ALL ratings received by the user)
+        const userRatedTasks = userTasks.filter(t => t.rating && typeof t.rating === 'number' && t.rating > 0);
+        userObj.totalRatings = userRatedTasks.length;
+        const userRatingSum = userRatedTasks.reduce((acc, t) => acc + (t.rating || 0), 0);
         userObj.averageRating = userObj.totalRatings > 0 ? Number((userRatingSum / userObj.totalRatings).toFixed(1)) : 0;
 
         // On-time calculation
@@ -3882,11 +3698,13 @@ export const getNaacReport = async (req: Request, res: Response) => {
         });
         userObj.onTimeRate = totalFinished > 0 ? Math.round((onTime / totalFinished) * 100) : 100;
 
-        // Department Aggregate Rating: ONLY count ratings given by a Super Admin
-        const deptSuperAdminRatings = userExtractedRatings.filter(r => r.ratedBy && r.ratedBy.role === 'super_admin');
-        const deptSuperAdminRatingSum = deptSuperAdminRatings.reduce((acc, r) => acc + r.rating, 0);
+        // Department Aggregate Rating: ONLY count tasks rated by a Super Admin
+        const deptSuperAdminRatedTasks = userTasks.filter(t => {
+          return t.rating && typeof t.rating === 'number' && t.rating > 0 && t.ratedBy && (t.ratedBy as any).role === 'super_admin';
+        });
+        const deptSuperAdminRatingSum = deptSuperAdminRatedTasks.reduce((acc, t) => acc + (t.rating || 0), 0);
         deptSuperAdminRatingsSum += deptSuperAdminRatingSum;
-        deptSuperAdminRatingsCount += deptSuperAdminRatings.length;
+        deptSuperAdminRatingsCount += deptSuperAdminRatedTasks.length;
 
         deptObj.totalTasksGiven += userObj.tasksGiven;
         deptObj.totalTasksPending += userObj.tasksPending;

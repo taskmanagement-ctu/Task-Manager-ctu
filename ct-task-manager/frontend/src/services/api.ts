@@ -305,20 +305,6 @@ export interface TaskComment {
   createdAt: string;
 }
 
-export interface IndividualRatingEntry {
-  user: any;
-  rating: number;
-  feedback?: string | null;
-  ratedBy?: any;
-  ratedAt?: string | null;
-}
-
-export interface IndividualRatingPayload {
-  userId: string;
-  rating: number;
-  feedback?: string;
-}
-
 export interface Task {
   _id: string;
   id?: string;
@@ -358,8 +344,6 @@ export interface Task {
   ratedBy?: any;
   ratedAt?: string | null;
   ratedUser?: any;
-  individualRatings?: IndividualRatingEntry[];
-  parentTaskId?: any;
   comments?: TaskComment[];
   isEdited?: boolean;
   editedAt?: string | null;
@@ -1334,18 +1318,11 @@ export const api = {
   getNaacReport: async (): Promise<{ success: boolean; data: any }> => {
     return fetchWithAuth(`/api/tasks/naac-report`);
   },
-  reviewTask: async (
-    taskId: string,
-    decision: 'approved' | 'rejected',
-    reason?: string,
-    rating?: number,
-    feedback?: string,
-    individualRatings?: IndividualRatingPayload[]
-  ): Promise<{ success: boolean; data: { task: any } }> => {
+  reviewTask: async (taskId: string, decision: 'approved' | 'rejected', reason?: string, rating?: number, feedback?: string): Promise<{ success: boolean; data: { task: any } }> => {
     return fetchWithAuth(`/api/tasks/${taskId}/review`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ decision, reason, rating, feedback, individualRatings }),
+      body: JSON.stringify({ decision, reason, rating, feedback }),
     });
   },
 

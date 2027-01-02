@@ -35,13 +35,6 @@ export interface ITask extends Document {
   ratedBy?: mongoose.Types.ObjectId | null;
   ratedAt?: Date | null;
   ratedUser?: mongoose.Types.ObjectId | null;
-  individualRatings?: Array<{
-    user: mongoose.Types.ObjectId;
-    rating: number;
-    feedback?: string | null;
-    ratedBy: mongoose.Types.ObjectId;
-    ratedAt: Date;
-  }>;
   extensionRequest?: {
     requestedBy: mongoose.Types.ObjectId;
     currentDeadline: Date;
@@ -328,35 +321,6 @@ const taskSchema = new Schema<ITask>(
       default: null,
       index: true
     },
-    individualRatings: [
-      {
-        _id: false,
-        user: {
-          type: Schema.Types.ObjectId,
-          ref: 'User',
-          required: true,
-        },
-        rating: {
-          type: Number,
-          min: 1,
-          max: 5,
-          required: true,
-        },
-        feedback: {
-          type: String,
-          default: null,
-        },
-        ratedBy: {
-          type: Schema.Types.ObjectId,
-          ref: 'User',
-          required: true,
-        },
-        ratedAt: {
-          type: Date,
-          default: Date.now,
-        },
-      },
-    ],
     extensionRequest: {
       type: extensionRequestSchema,
       default: null
