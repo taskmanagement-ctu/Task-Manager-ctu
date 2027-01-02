@@ -33,6 +33,14 @@ import PageSelector from '../components/PageSelector';
 import { ReviewCardSkeletonList, ListRowSkeletons } from '../components/Skeleton';
 import { calculateUrgency, getUrgencyCardStyle, getUrgencyColor, getUrgencyLabel } from '../utils/taskUrgency';
 import { areDepartmentsEqual } from '../utils/normalization';
+import {
+  IndividualRatingsPicker,
+  IndividualRatingsDisplay,
+  IndividualRatingsDraftMap,
+  getRateableMembers,
+  initIndividualRatingsMap,
+  toIndividualRatingsPayload,
+} from '../components/IndividualRatingsPicker';
 import './ReviewTasksPage.css';
 
 // Helpers: File Type and Size
@@ -235,6 +243,7 @@ const ReviewTasksPage: React.FC = () => {
   const [approvingTask, setApprovingTask] = useState<any | null>(null);
   const [approvalRating, setApprovalRating] = useState<number>(5);
   const [approvalFeedback, setApprovalFeedback] = useState<string>('');
+  const [approvalIndividualDrafts, setApprovalIndividualDrafts] = useState<IndividualRatingsDraftMap>({});
   const [isSubmittingApproval, setIsSubmittingApproval] = useState(false);
   const [approvalError, setApprovalError] = useState<string | null>(null);
 
@@ -377,6 +386,22 @@ const ReviewTasksPage: React.FC = () => {
     }
 
     if (myRole === 'department_admin') {
+      const parentRef = task.isSubtask && task.parentTaskId && typeof task.parentTaskId === 'object' ? task.parentTaskId : null;
+      const parentCreatorId = (parentRef?.createdBy?._id || parentRef?.createdBy?.id || (typeof parentRef?.createdBy === 'string' ? parentRef.createdBy : '')).toString();
+      const parentCreatorDept = parentRef?.creatorDepartment || (parentRef?.createdBy?.role === 'department_admin' ? parentRef?.createdBy?.department : null);
+      const isParentOwner = Boolean(
+        task.isSubtask &&
+        parentRef &&
+        (
+          (parentCreatorId && myId && parentCreatorId === myId) ||
+          (currentUser?.department && parentCreatorDept && areDepartmentsEqual(currentUser.department, parentCreatorDept))
+        )
+      );
+
+      if (isParentOwner) {
+        return { canReview: true, isStageOneForward: false, isCreatorSuperAdmin, isCrossDeptCreator };
+      }
+
       if (isCrossDeptCreator) {
         if (task.delegatedTo && !isCreatorOwner && task.reviewStage === 'department_admin') {
           const canStageOne = Boolean((reviewerId && reviewerId === myId) || isSameDeptAdmin);
@@ -463,12 +488,16 @@ const ReviewTasksPage: React.FC = () => {
       setIsSubmittingApproval(true);
       setApprovalError(null);
 
+      const approvingMembers = getRateableMembers(approvingTask);
+      const useIndiv = approvingMembers.length > 1;
+
       const res = await api.reviewTask(
         approvingTask._id,
         'approved',
         undefined,
-        approvalRating,
-        approvalFeedback.trim() || undefined
+        useIndiv ? undefined : approvalRating,
+        useIndiv ? undefined : (approvalFeedback.trim() || undefined),
+        useIndiv ? toIndividualRatingsPayload(approvingMembers, approvalIndividualDrafts) : undefined
       );
 
       if (res.success) {
@@ -477,6 +506,7 @@ const ReviewTasksPage: React.FC = () => {
         setApprovingTask(null);
         setApprovalFeedback('');
         setApprovalRating(5);
+        setApprovalIndividualDrafts({});
         window.dispatchEvent(new Event('task-review-updated'));
         fetchCounts();
         fetchTasks(activeTab, search, departmentFilter, page);
@@ -969,7 +999,13 @@ const ReviewTasksPage: React.FC = () => {
                 )}
 
                 {/* Rating & Feedback Banner if approved */}
-                {task.status === 'approved' && (task.rating || task.feedback) && (
+                {task.status === 'approved' && Array.isArray(task.individualRatings) && task.individualRatings.length > 0 ? (
+                  <IndividualRatingsDisplay
+                    ratings={task.individualRatings}
+                    ratedByFallback={task.ratedBy}
+                    compact
+                  />
+                ) : task.status === 'approved' && (task.rating || task.feedback) ? (
                   <div className="rt-rating-box">
                     <div className="rt-rating-stars">
                       {[1, 2, 3, 4, 5].map((s) => (
@@ -988,7 +1024,7 @@ const ReviewTasksPage: React.FC = () => {
                       <p className="rt-rating-feedback">"{task.feedback}"</p>
                     )}
                   </div>
-                )}
+                ) : null}
 
                 {/* Card Bottom Actions */}
                 <div className="rt-card-footer">
@@ -1047,6 +1083,10 @@ const ReviewTasksPage: React.FC = () => {
                           setApprovingTask(task);
                           setApprovalRating(5);
                           setApprovalFeedback('');
+                          const members = getRateableMembers(task);
+                          setApprovalIndividualDrafts(
+                            members.length > 1 ? initIndividualRatingsMap(members, 5) : {}
+                          );
                           setApprovalError(null);
                         }}
                         title={
@@ -1084,13 +1124,16 @@ const ReviewTasksPage: React.FC = () => {
       />
 
       {/* Quick Approval Modal Dialog */}
-      {approvingTask && (
+      {approvingTask && (() => {
+        const approvingMembers = getRateableMembers(approvingTask);
+        const useIndiv = approvingMembers.length > 1;
+        return (
         <div className="rt-modal-overlay">
-          <div className="rt-modal-card">
+          <div className="rt-modal-card" style={useIndiv ? { maxWidth: '640px', width: '100%' } : undefined}>
             <div className="rt-modal-header approve">
               <div className="rt-modal-header-left">
                 <CheckCircle2 size={20} color="#15803d" />
-                <h3>Approve Task Submission</h3>
+                <h3>{useIndiv ? 'Approve & Rate Members Individually' : 'Approve Task Submission'}</h3>
               </div>
               <button 
                 type="button" 
@@ -1115,41 +1158,52 @@ const ReviewTasksPage: React.FC = () => {
                 </div>
               )}
 
-              <div className="rt-modal-field">
-                <label className="rt-field-label">Rate Quality of Work (1 - 5 Stars):</label>
-                <div className="rt-stars-picker">
-                  {[1, 2, 3, 4, 5].map((s) => (
-                    <button
-                      key={s}
-                      type="button"
-                      className={`rt-star-btn ${s <= approvalRating ? 'filled' : ''}`}
-                      onClick={() => setApprovalRating(s)}
-                      aria-label={`${s} star`}
-                    >
-                      <Star 
-                        size={26} 
-                        fill={s <= approvalRating ? '#eab308' : 'none'} 
-                        color={s <= approvalRating ? '#eab308' : '#cbd5e1'} 
-                      />
-                    </button>
-                  ))}
-                </div>
-                <span className="rt-rating-hint">{getRatingLabel(approvalRating)}</span>
-              </div>
-
-              <div className="rt-modal-field">
-                <label className="rt-field-label">
-                  Commendation / Feedback Note <span className="rt-optional">(Optional)</span>:
-                </label>
-                <textarea 
-                  className="rt-textarea"
-                  rows={3}
-                  placeholder="e.g. Excellent attention to detail and completed on schedule. Well done!"
-                  value={approvalFeedback}
-                  onChange={(e) => setApprovalFeedback(e.target.value)}
-                  maxLength={1000}
+              {useIndiv ? (
+                <IndividualRatingsPicker
+                  members={approvingMembers}
+                  values={approvalIndividualDrafts}
+                  onChange={setApprovalIndividualDrafts}
+                  disabled={isSubmittingApproval}
                 />
-              </div>
+              ) : (
+                <>
+                  <div className="rt-modal-field">
+                    <label className="rt-field-label">Rate Quality of Work (1 - 5 Stars):</label>
+                    <div className="rt-stars-picker">
+                      {[1, 2, 3, 4, 5].map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          className={`rt-star-btn ${s <= approvalRating ? 'filled' : ''}`}
+                          onClick={() => setApprovalRating(s)}
+                          aria-label={`${s} star`}
+                        >
+                          <Star 
+                            size={26} 
+                            fill={s <= approvalRating ? '#eab308' : 'none'} 
+                            color={s <= approvalRating ? '#eab308' : '#cbd5e1'} 
+                          />
+                        </button>
+                      ))}
+                    </div>
+                    <span className="rt-rating-hint">{getRatingLabel(approvalRating)}</span>
+                  </div>
+
+                  <div className="rt-modal-field">
+                    <label className="rt-field-label">
+                      Commendation / Feedback Note <span className="rt-optional">(Optional)</span>:
+                    </label>
+                    <textarea 
+                      className="rt-textarea"
+                      rows={3}
+                      placeholder="e.g. Excellent attention to detail and completed on schedule. Well done!"
+                      value={approvalFeedback}
+                      onChange={(e) => setApprovalFeedback(e.target.value)}
+                      maxLength={1000}
+                    />
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="rt-modal-footer">
@@ -1182,7 +1236,8 @@ const ReviewTasksPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* Quick Rejection / Request Revision Modal Dialog */}
       {rejectingTask && (
